@@ -20,7 +20,7 @@ fn show_command(program: bytes, function: bytes) -> i64 {
       1
     } else {
       print(first.mapped(|f| "== lowered " ++ f.name ++ "\n" ++ f.text).joined(""));
-      pipeline().explored(lowered, first, function)
+      passes@compiler/ir().explored(lowered, first, function)
     }
   }
 }

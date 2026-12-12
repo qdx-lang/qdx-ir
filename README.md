@@ -37,4 +37,4 @@ qdxe show compiler placed_name
 
 The program is named from the directory qdxe runs in, as with `qdx build`.
 
-The passes and their order are those of `optimised@compiler/ir`, written out in `passes.qdx`, which has to follow any change to that list.
+The passes and their order come from `passes@compiler/ir`, the list the compiler's own `optimised` runs, so a pass added to the compiler shows here after `qdx update compiler`.
