@@ -37,3 +37,11 @@ qdx ir show compiler placed_name
 ```
 
 The program is named from the directory it runs in, as with `qdx build`. The passes and their order come from `passes@compiler/ir`, the list the compiler's own `optimised` runs, so a pass added to the compiler shows here after `qdx update compiler`.
+
+### `unique`: why a `vec` update copies
+
+```sh
+qdx ir unique <program> <function>
+```
+
+Lists each `vec` update in the function as the `unique` pass sees it, and says whether it updates in place or copies. For one that copies, it follows the `vec` back through records, calls and callers, and prints only the paths that end at a cause, on a line starting with `CAUSE`. A cause is a place where something else still reads the `vec`, or where `unique` stops following it. The function is named as for `show`, after the passes before `unique`, so one that inlining removed is not found.
