@@ -47,7 +47,7 @@ fn tracing_of(self: ir_program@compiler/ir/tree) -> tracing {
     funcs: self.program_funcs().folded(empty_map(), |m, f| m.with_entry(f.name, f)),
     passed: notes.folded(empty_map(), |m, n| match n.used {
       passed_to(callee, index) => m.with_note(passed_key(callee, index), n),
-      updated() | field_read(_) => m
+      updated() | field_read(_) | put_in_record() => m
     }),
     held: notes.folded(empty_map(), |m, n| m.with_note(held_key(n.func, n.held), n)))
 }
@@ -175,8 +175,9 @@ fn traced_value(self: tracing, so_far: traced, func: bytes, v: value@compiler/ir
     v_call(name, type_args, _) => {
       let label = name.instance_label@compiler/source(type_args);
       let place = label ++ " at " ++ v.at.place_text();
+      let stops = self.report.stops.contains(label);
       let followed: fn(traced) -> traced = |t| self.traced_return(t, label, slot, depth + 1);
-      match slot {
+      if stops { so_far } else { match slot {
         missing() => if self.report.fresh_ret.value_of(label) == found(value: true) { so_far }
           else { so_far.under_line(depth, "it is returned by " ++ place, followed) },
         found(index) => match self.report.fresh_fields.value_of(label) {
@@ -184,7 +185,7 @@ fn traced_value(self: tracing, so_far: traced, func: bytes, v: value@compiler/ir
           missing() => so_far.with_cause(depth, "it is in a record returned by " ++ place
             ++ ", and unique does not look into a function that updates no vec")
         }
-      }
+      } }
     },
     v_if(_, then_term, else_term) =>
       self.traced_value(self.traced_value(so_far, func, then_term.result, slot, depth), func, else_term.result, slot, depth),
@@ -208,10 +209,18 @@ fn traced_return(self: tracing, so_far: traced, label: bytes, slot: maybe[i64], 
   }
 }
 
+fn only_reads(self: tracing, callee: bytes, index: i64) -> bool {
+  match self.report.borrowed.value_of(callee) {
+    found(flags) => flags.flag_at(index),
+    missing() => false
+  }
+}
+
 fn sharing_uses(self: tracing, w: wanted) -> list[owner_note@compiler/ir/unique] {
   self.held.notes_at(held_key(w.func, w.name)).filtered(|n| n.shared != missing() and match n.used {
-    passed_to(_, _) => true,
+    passed_to(callee, index) => not self.only_reads(callee, index),
     updated() => false,
+    put_in_record() => true,
     field_read(read) => match w.slot { found(slot) => slot == read, missing() => false }
   })
 }
@@ -221,6 +230,7 @@ fn sharing_line(self: owner_note@compiler/ir/unique) -> bytes {
   (match self.used {
     passed_to(callee, _) => self.held ++ " is passed to " ++ callee,
     updated() => self.held ++ " is updated",
+    put_in_record() => self.held ++ " is put in a record",
     field_read(slot) => "field " ++ slot.to_text() ++ " of " ++ self.held ++ " is read"
   }) ++ " by " ++ self.func ++ " at " ++ self.at.place_text() ++ " and " ++ reason
 }
@@ -275,8 +285,9 @@ fn traced_update(self: tracing, so_far: traced, n: owner_note@compiler/ir/unique
 }
 
 fn ownership_text(self: ir_program@compiler/ir/tree, name: bytes) -> bytes {
-  let trace = self.tracing_of();
-  self.program_funcs().filtered(|f| f.name.is_named(name)).folded(traced(seen: empty_map(), causes: 0, lines: []), |t, f| {
+  let split = self.with_owned_variants@compiler/ir/unique();
+  let trace = split.tracing_of();
+  split.program_funcs().filtered(|f| f.name.is_named(name)).folded(traced(seen: empty_map(), causes: 0, lines: []), |t, f| {
     let updates = trace.report.notes.filtered(|n| n.func == f.name and n.used == updated@compiler/ir/unique());
     updates.folded(t.with_line(0, "== " ++ f.name ++ (if updates == [] { " updates no vec" } else { "" })),
       |acc, n| trace.traced_update(acc, n))
