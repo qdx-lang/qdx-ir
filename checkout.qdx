@@ -21,27 +21,27 @@ fn checkout_of(source: bytes, repository: bytes) -> bytes {
   else { absolute ++ "/../" }
 }
 test checkout_of_is_the_directory_holding_the_compiler_library {
-  checkout_of("../qdx/compiler", "/home/u/qdxe/") == "/home/u/qdxe/../qdx/"
-    and checkout_of("/src/qdx/compiler", "/home/u/qdxe/") == "/src/qdx/"
+  checkout_of("../qdx/compiler", "/home/u/qdx-ir/") == "/home/u/qdx-ir/../qdx/"
+    and checkout_of("/src/qdx/compiler", "/home/u/qdx-ir/") == "/src/qdx/"
 }
 
 fn repository_of(executable: bytes) -> bytes {
   let build_directory = executable.directory_part@std/io();
   build_directory.slice(0, build_directory.len() - 1).directory_part@std/io()
 }
-test repository_of_is_the_parent_of_the_directory_holding_qdxe {
-  repository_of("/home/u/qdxe/build/qdxe") == "/home/u/qdxe/"
+test repository_of_is_the_parent_of_the_directory_holding_the_program {
+  repository_of("/home/u/qdx-ir/build/qdx-ir") == "/home/u/qdx-ir/"
 }
 
 fn checkout_root() -> bytes {
   let executable = match own_path@std/process() {
     ok(path) => path,
-    err(_) => panic("qdxe cannot find its own path, so it cannot find the qdx checkout its compiler comes from")
+    err(_) => panic("qdx ir cannot find its own path, so it cannot find the qdx checkout its compiler comes from")
   };
   let repository = repository_of(executable);
   let lock = match read_file@std/io(repository ++ lock_file) {
     ok(text) => text,
-    err(_) => panic("qdxe cannot read " ++ repository ++ lock_file ++ ", so build it with qdx inside its repository")
+    err(_) => panic("qdx ir cannot read " ++ repository ++ lock_file ++ ", so build it with qdx inside its repository")
   };
   match lock.compiler_source() {
     found(source) => checkout_of(source, repository),
