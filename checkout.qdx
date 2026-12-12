@@ -45,6 +45,6 @@ fn checkout_root() -> bytes {
   };
   match lock.compiler_source() {
     found(source) => checkout_of(source, repository),
-    missing() => panic(repository ++ lock_file ++ " pins no compiler, so run qdx get compiler with the path of a qdx checkout's compiler directory")
+    missing() => panic(repository ++ lock_file ++ " pins no compiler, so run qdx add compiler with the path of a qdx checkout's compiler directory")
   }
 }
