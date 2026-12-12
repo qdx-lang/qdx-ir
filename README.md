@@ -1,0 +1,40 @@
+# qdxe
+
+Explore what the [qdx](https://github.com/qdx-lang/qdx) compiler does to a program. qdxe is an ordinary qdx program that takes the compiler as a library, pinned in `qdx.lock`, and runs its passes one at a time.
+
+## Build and test
+
+qdxe is built with the qdx of the checkout its compiler library comes from, which `qdx.lock` names as `../qdx/compiler`.
+
+```sh
+qdx build . -o build/qdxe
+qdx test .
+```
+
+After the compiler changes, take its new state and build again:
+
+```sh
+qdx update compiler
+qdx build . -o build/qdxe
+```
+
+qdxe finds that checkout from its own place, through the `compiler` line of the `qdx.lock` beside its `build/`, and reads `core` and `std` from there, so it runs from any directory.
+
+## Usage
+
+### `show`: a function after each pass
+
+```sh
+qdxe show <program> <function>
+```
+
+Shows the function after lowering, then names each optimiser pass in order. A pass that changes the function prints it again, and one that leaves it as it was prints `unchanged`. A function a pass removes, as inlining does, is reported as gone. The function is named as in the source, as `twice`, which also shows its copies for each type and the variants passes make, or by its whole label, as `twice@sample`.
+
+```sh
+cd ../qdx
+qdxe show compiler placed_name
+```
+
+The program is named from the directory qdxe runs in, as with `qdx build`.
+
+The passes and their order are those of `optimised@compiler/ir`, written out in `passes.qdx`, which has to follow any change to that list.

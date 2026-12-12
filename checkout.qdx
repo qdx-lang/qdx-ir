@@ -1,0 +1,50 @@
+const lock_file = "qdx.lock"
+
+const compiler_pin = "compiler "
+
+const compiler_directory = "compiler"
+
+fn compiler_source(self: bytes) -> maybe[bytes] {
+  self.lines().first_where(|line| line.starts_at(compiler_pin, 0)).mapped(|line| {
+    let rest = line.slice(compiler_pin.len(), line.len());
+    rest.slice(0, rest.index_of_byte(' ', 0))
+  })
+}
+test compiler_source_reads_the_source_of_the_compiler_pin {
+  "engine ../engine - 11\ncompiler ../qdx/compiler - 22\n".compiler_source() == found(value: "../qdx/compiler")
+    and "engine ../engine - 11\n".compiler_source() == missing()
+}
+
+fn checkout_of(source: bytes, repository: bytes) -> bytes {
+  let absolute = if source.starts_at("/", 0) { source } else { repository ++ source };
+  if absolute.ends_with(compiler_directory) { absolute.slice(0, absolute.len() - compiler_directory.len()) }
+  else { absolute ++ "/../" }
+}
+test checkout_of_is_the_directory_holding_the_compiler_library {
+  checkout_of("../qdx/compiler", "/home/u/qdxe/") == "/home/u/qdxe/../qdx/"
+    and checkout_of("/src/qdx/compiler", "/home/u/qdxe/") == "/src/qdx/"
+}
+
+fn repository_of(executable: bytes) -> bytes {
+  let build_directory = executable.directory_part@std/io();
+  build_directory.slice(0, build_directory.len() - 1).directory_part@std/io()
+}
+test repository_of_is_the_parent_of_the_directory_holding_qdxe {
+  repository_of("/home/u/qdxe/build/qdxe") == "/home/u/qdxe/"
+}
+
+fn checkout_root() -> bytes {
+  let executable = match own_path@std/process() {
+    ok(path) => path,
+    err(_) => panic("qdxe cannot find its own path, so it cannot find the qdx checkout its compiler comes from")
+  };
+  let repository = repository_of(executable);
+  let lock = match read_file@std/io(repository ++ lock_file) {
+    ok(text) => text,
+    err(_) => panic("qdxe cannot read " ++ repository ++ lock_file ++ ", so build it with qdx inside its repository")
+  };
+  match lock.compiler_source() {
+    found(source) => checkout_of(source, repository),
+    missing() => panic(repository ++ lock_file ++ " pins no compiler, so run qdx get compiler with the path of a qdx checkout's compiler directory")
+  }
+}

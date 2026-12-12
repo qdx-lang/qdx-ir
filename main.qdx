@@ -1,0 +1,32 @@
+#[about = "Explore what the qdx compiler does to a program."]
+union qdxe_command {
+  #[about = "Show a function after lowering and after each optimiser pass that changes it."]
+  show(
+    #[positional, help = "A directory or one .qdx file, named from the workspace."]
+    program: bytes,
+    #[positional, help = "The function to show, by name, as twice, or by label, as twice@sample."]
+    function: bytes
+  )
+}
+
+fn show_command(program: bytes, function: bytes) -> i64 {
+  with bundled_root@compiler/workspace = checkout_root() {
+    let stage = check_and_hash@compiler/check(program.trimmed_program@compiler/workspace(), "main",
+      host_target@compiler/codegen/target().os());
+    let lowered = region { stage.checked.lowered@compiler/ir/lower(stage.hashes) };
+    let first = lowered.matching(function);
+    if first == [] {
+      print_error("no function named '" ++ function ++ "' is in " ++ program ++ " after lowering, so check its name\n");
+      1
+    } else {
+      print(first.mapped(|f| "== lowered " ++ f.name ++ "\n" ++ f.text).joined(""));
+      pipeline().explored(lowered, first, function)
+    }
+  }
+}
+
+fn main() -> i64 {
+  match parsed_command@std/cli[qdxe_command]("qdxe") {
+    show(program, function) => show_command(program, function)
+  }
+}

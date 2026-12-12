@@ -1,0 +1,67 @@
+record pass_step { name: bytes, run: fn(ir_program@compiler/ir/tree) -> ir_program@compiler/ir/tree }
+
+fn pipeline() -> list[pass_step] {
+  [pass_step(name: "known", run: |p| p.without_unreached@compiler/ir/reach().with_known_functions_copied@compiler/ir/known()),
+    pass_step(name: "trmc", run: |p| p.with_cells_filled_in_place@compiler/ir/trmc()),
+    pass_step(name: "inline", run: |p| p.with_single_calls_inlined@compiler/ir/inline()),
+    pass_step(name: "unroll", run: |p| p.without_unreached@compiler/ir/reach().with_known_calls_unrolled@compiler/ir/unroll()),
+    pass_step(name: "unbox", run: |p| p.with_records_unboxed@compiler/ir/unbox()),
+    pass_step(name: "unions", run: |p| p.with_ephemeral_unions_unboxed@compiler/ir/unions()),
+    pass_step(name: "copies", run: |p| p.without_copies@compiler/ir/copies()),
+    pass_step(name: "constants", run: |p| p.with_numbers_put_in@compiler/ir/constants()),
+    pass_step(name: "common", run: |p| p.with_common_values_shared@compiler/ir/common()),
+    pass_step(name: "order", run: |p| p.with_steps_in_order@compiler/ir/order()),
+    pass_step(name: "unique", run: |p| p.with_unique_vecs_in_place@compiler/ir/unique()),
+    pass_step(name: "checks", run: |p| p.with_checks_and_licm@compiler/ir/checks()),
+    pass_step(name: "rotate", run: |p| p.with_loops_rotated@compiler/ir/rotate()),
+    pass_step(name: "cold", run: |p| p.with_stopping_paths_last@compiler/ir/cold())]
+}
+
+record shown_func { name: bytes, text: bytes }
+
+const label_continuations = "@[$%"
+
+fn is_named(self: bytes, wanted: bytes) -> bool {
+  self == wanted or (self.len() > wanted.len() and self.starts_at(wanted, 0)
+    and label_continuations.index_of_byte(self.byte_at(wanted.len()), 0) < label_continuations.len())
+}
+test is_named_matches_a_whole_label_or_a_name_with_its_address_and_copies {
+  "twice@sample".is_named("twice") and "twice@sample".is_named("twice@sample")
+    and "probe_insert@std/collections/map[bytes, bool]".is_named("probe_insert")
+    and "drain$loop".is_named("drain") and not "twice_more@sample".is_named("twice")
+}
+
+fn matching(self: ir_program@compiler/ir/tree, wanted: bytes) -> list[shown_func] {
+  self.program_funcs().filtered(|f| f.name.is_named(wanted)).mapped(|f| shown_func(name: f.name, text: f.func_text()))
+}
+
+fn change_text(self: shown_func, stage: bytes, before: list[shown_func]) -> bytes {
+  match before.first_where(|b| b.name == self.name) {
+    found(old) => if old.text == self.text { "== " ++ stage ++ " " ++ self.name ++ " unchanged\n" }
+      else { "== " ++ stage ++ " " ++ self.name ++ "\n" ++ self.text },
+    missing() => "== " ++ stage ++ " " ++ self.name ++ "\n" ++ self.text
+  }
+}
+
+fn report(stage: bytes, now: list[shown_func], before: list[shown_func]) -> bytes {
+  now.mapped(|f| f.change_text(stage, before)).joined("")
+    ++ before.filtered(|b| now.first_where(|f| f.name == b.name) == missing())
+      .mapped(|b| "== " ++ stage ++ " " ++ b.name ++ " is gone\n").joined("")
+}
+test report_shows_changed_functions_and_names_unchanged_and_gone_ones {
+  let before = [shown_func(name: "f", text: "a\n"), shown_func(name: "g", text: "b\n"), shown_func(name: "h", text: "c\n")];
+  let now = [shown_func(name: "f", text: "a\n"), shown_func(name: "g", text: "b2\n")];
+  report("inline", now, before) == "== inline f unchanged\n== inline g\nb2\n== inline h is gone\n"
+}
+
+fn explored(self: list[pass_step], program: ir_program@compiler/ir/tree, before: list[shown_func], wanted: bytes) -> i64 {
+  match self {
+    nil() => 0,
+    cons(head, tail) => {
+      let next = region { (head.run)(program) };
+      let now = next.matching(wanted);
+      print(report(head.name, now, before));
+      tail.explored(next, now, wanted)
+    }
+  }
+}
