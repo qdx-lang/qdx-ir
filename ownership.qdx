@@ -180,9 +180,9 @@ fn traced_value(self: tracing, so_far: traced, func: bytes, v: value@compiler/ir
         missing() => if self.report.fresh_ret.value_of(label) == found(value: true) { so_far }
           else { so_far.under_line(depth, "it is returned by " ++ place, followed) },
         found(index) => match self.report.fresh_fields.value_of(label) {
-          found(flags) => if flags.flag_at(index) { so_far } else { so_far.under_line(depth, "it is returned by " ++ place, followed) },
-          missing() => so_far.with_cause(depth, "it is in a record returned on the heap by " ++ place
-            ++ ", and unique only follows the fields of a record returned in registers")
+          found(fields) => if fields.owns_slot(index) { so_far } else { so_far.under_line(depth, "it is returned by " ++ place, followed) },
+          missing() => so_far.with_cause(depth, "it is in a record returned by " ++ place
+            ++ ", and unique does not look into a function that updates no vec")
         }
       }
     },
