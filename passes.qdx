@@ -18,15 +18,15 @@ fn matching(self: ir_program@compiler/ir/tree, wanted: bytes) -> list[shown_func
 
 fn change_text(self: shown_func, stage: bytes, before: list[shown_func]) -> bytes {
   match before.first_where(|b| b.name == self.name) {
-    found(old) => if old.text == self.text { "== " ++ stage ++ " " ++ self.name ++ " unchanged\n" }
+    some(old) => if old.text == self.text { "== " ++ stage ++ " " ++ self.name ++ " unchanged\n" }
       else { "== " ++ stage ++ " " ++ self.name ++ "\n" ++ self.text },
-    missing() => "== " ++ stage ++ " " ++ self.name ++ "\n" ++ self.text
+    none() => "== " ++ stage ++ " " ++ self.name ++ "\n" ++ self.text
   }
 }
 
 fn report(stage: bytes, now: list[shown_func], before: list[shown_func]) -> bytes {
   now.mapped(|f| f.change_text(stage, before)).joined("")
-    ++ before.filtered(|b| now.first_where(|f| f.name == b.name) == missing())
+    ++ before.filtered(|b| now.first_where(|f| f.name == b.name) == none())
       .mapped(|b| "== " ++ stage ++ " " ++ b.name ++ " is gone\n").joined("")
 }
 test report_shows_changed_functions_and_names_unchanged_and_gone_ones {

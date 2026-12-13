@@ -52,10 +52,10 @@ fn value_text(self: value@compiler/ir/tree, indent: bytes) -> bytes {
     v_call_indirect(callee, args, _) => "call " ++ callee.atom_text() ++ "(" ++ args.atoms_text() ++ ")",
     v_builtin(which, args) => which.case_name().without_prefix() ++ "(" ++ args.atoms_text() ++ ")",
     v_world(op, name, _, _, args) => "world " ++ op.case_name().without_prefix() ++ " " ++ name ++ "(" ++ args.atoms_text() ++ ")",
-    v_make(tagged, case_index, fields) =>
-      "make" ++ (if tagged { " #" ++ case_index.to_text() } else { "" }) ++ "(" ++ fields.placed_text() ++ ")",
+    v_make(form, case_index, fields) =>
+      "make" ++ (if form.is_case() { " #" ++ case_index.to_text() } else { "" }) ++ "(" ++ fields.placed_text() ++ ")",
     v_block(body) => body.block_text(indent),
-    v_get(target, index, _, _) => target.atom_text() ++ "." ++ index.to_text(),
+    v_get(target, index, _) => target.atom_text() ++ "." ++ index.to_text(),
     v_region(body, _, _) => "region " ++ body.block_text(indent),
     v_switch(scrutinee, arms) =>
       "match " ++ scrutinee.atom_text() ++ " {\n" ++ arms.mapped(|arm| arm.arm_text(indent)).joined("") ++ indent ++ "}"
@@ -92,6 +92,6 @@ test func_text_puts_each_step_on_a_line_and_indents_nested_blocks {
   let inner = term@compiler/ir/tree(steps: [], result: val(v_atom@compiler/ir/tree(a: var("y"))));
   let body = term@compiler/ir/tree(steps: [st_let@compiler/ir/tree(name: "y", made: false, value: sum)],
     result: val(v_if@compiler/ir/tree(cond: var("c"), then_term: inner, else_term: inner)));
-  ir_func@compiler/ir/tree(name: "f", params: ["x", "c"], param_ymm: [false, false], ret_ymm: false, body: body).func_text()
+  ir_func@compiler/ir/tree(name: "f", params: ["x", "c"], param_ymm: [false, false], ret_ymm: false, ret_places: [], body: body).func_text()
     == "f(x, c) {\n  let y = x add 1\n  if c {\n    y\n  } else {\n    y\n  }\n}\n"
 }
