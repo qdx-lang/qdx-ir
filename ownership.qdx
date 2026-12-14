@@ -94,9 +94,9 @@ fn index_in(self: list[bytes], name: bytes, at: i64) -> i64 {
 }
 
 fn bindings(self, name: bytes, so_far: list[binding]) -> list[binding] derived {
-  fold field in self from seen = so_far {
+  self.fold_fields(so_far, |seen, field| {
     if type_holds[field.type, step@compiler/ir/tree]() { field.value.bindings(name, seen) } else { seen }
-  }
+  })
 }
 
 fn bindings(self: step@compiler/ir/tree, name: bytes, so_far: list[binding]) -> list[binding] {

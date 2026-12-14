@@ -41,10 +41,10 @@ fn checkout_root() -> bytes {
   let repository = repository_of(executable);
   let lock = match read_file@std/io(repository ++ lock_file) {
     ok(text) => text,
-    err(_) => panic("qdx ir cannot read " ++ repository ++ lock_file ++ ", so build it with qdx inside its repository")
+    err(_) => panic("qdx ir cannot read {}{}, so build it with qdx inside its repository", repository, lock_file)
   };
   match lock.compiler_source() {
     some(source) => checkout_of(source, repository),
-    none() => panic(repository ++ lock_file ++ " pins no compiler, so run qdx add compiler with the path of a qdx checkout's compiler directory")
+    none() => panic("{}{} pins no compiler, so run qdx add compiler with the path of a qdx checkout's compiler directory", repository, lock_file)
   }
 }
