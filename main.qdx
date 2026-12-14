@@ -23,7 +23,7 @@ fn lowered_program(program: bytes) -> ir_program@compiler/ir/tree using (bundled
 }
 
 fn unknown_function(program: bytes, function: bytes, stage: bytes) -> i64 {
-  print_error("no function named '" ++ function ++ "' is in " ++ program ++ " " ++ stage ++ ", so check its name\n");
+  print_error("no function named '{}' is in {} {}, so check its name", function, program, stage);
   1
 }
 
@@ -32,7 +32,7 @@ fn unique_command(program: bytes, function: bytes) -> i64 {
     let reached = lowered_program(program).before_pass(passes@compiler/ir(), "unique");
     if reached.matching(function) == [] {
       unknown_function(program, function, "when unique runs, as the passes before it may have inlined it")
-    } else { print(reached.ownership_text(function)); 0 }
+    } else { print_part("{}", reached.ownership_text(function)); 0 }
   }
 }
 
@@ -42,7 +42,7 @@ fn show_command(program: bytes, function: bytes) -> i64 {
     let first = lowered.matching(function);
     if first == [] { unknown_function(program, function, "after lowering") }
     else {
-      print(first.mapped(|f| "== lowered " ++ f.name ++ "\n" ++ f.text).joined(""));
+      print_part("{}", first.mapped(|f| "== lowered " ++ f.name ++ "\n" ++ f.text).joined(""));
       passes@compiler/ir().explored(lowered, first, function)
     }
   }

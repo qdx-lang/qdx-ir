@@ -41,7 +41,7 @@ fn explored(self: list[ir_pass@compiler/ir], program: ir_program@compiler/ir/tre
     cons(head, tail) => {
       let next = region { (head.run)(program) };
       let now = next.matching(wanted);
-      print(report(head.name, now, before));
+      print_part("{}", report(head.name, now, before));
       tail.explored(next, now, wanted)
     }
   }
