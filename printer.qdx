@@ -1,43 +1,43 @@
 const indent_step = "  "
 
-fn without_prefix(self: bytes) -> bytes {
-  let underscore = self.index_of_byte('_', 0);
+fn without_prefix(self: string) -> string {
+  let underscore = self.index_of("_", 0).unwrap_or(self.len());
   if underscore >= self.len() { self } else { self.slice(underscore + 1, self.len()) }
 }
 test without_prefix_drops_the_part_before_the_first_underscore {
   "arith_sub".without_prefix() == "sub" and "m_vec_pushed".without_prefix() == "vec_pushed" and "plain".without_prefix() == "plain"
 }
 
-fn atom_text(self: atom@compiler/ir/tree) -> bytes {
+fn atom_text(self: atom@compiler/ir/tree) -> string {
   match self.kind {
     a_var(name) => name,
     a_int(value) => value.to_text(),
     a_bool(value) => if value { "true" } else { "false" },
-    a_bytes(text) => text.quoted(),
+    a_bytes(text) => text.show(),
     a_fn(name) => "&" ++ name
   }
 }
 
-fn atoms_text(self: list[atom@compiler/ir/tree]) -> bytes { self.mapped(|a| a.atom_text()).joined(", ") }
+fn atoms_text(self: list[atom@compiler/ir/tree]) -> string { self.mapped(|a| a.atom_text()).joined(", ") }
 
-fn block_text(self: term@compiler/ir/tree, indent: bytes) -> bytes {
+fn block_text(self: term@compiler/ir/tree, indent: string) -> string {
   "{\n" ++ self.term_text(indent ++ indent_step) ++ indent ++ "}"
 }
 
-fn case_text(self: ir_case@compiler/ir/tree) -> bytes {
+fn case_text(self: ir_case@compiler/ir/tree) -> string {
   "#" ++ self.case_index.to_text() ++ "(" ++ self.binders.joined(", ") ++ ")"
 }
 
-fn arm_text(self: ir_arm@compiler/ir/tree, indent: bytes) -> bytes {
+fn arm_text(self: ir_arm@compiler/ir/tree, indent: string) -> string {
   indent ++ indent_step ++ self.cases.mapped(|c| c.case_text()).joined(" | ") ++ " => "
     ++ self.body.block_text(indent ++ indent_step) ++ "\n"
 }
 
-fn placed_text(self: list[placed_atom@compiler/ir/tree]) -> bytes {
+fn placed_text(self: list[placed_atom@compiler/ir/tree]) -> string {
   self.mapped(|p| p.slot.to_text() ++ ": " ++ p.value.atom_text()).joined(", ")
 }
 
-fn value_text(self: value@compiler/ir/tree, indent: bytes) -> bytes {
+fn value_text(self: value@compiler/ir/tree, indent: string) -> string {
   match self.kind {
     v_atom(a) => a.atom_text(),
     v_neg(_, operand) => "-" ++ operand.atom_text(),
@@ -62,7 +62,7 @@ fn value_text(self: value@compiler/ir/tree, indent: bytes) -> bytes {
   }
 }
 
-fn step_text(self: step@compiler/ir/tree, indent: bytes) -> bytes {
+fn step_text(self: step@compiler/ir/tree, indent: string) -> string {
   match self {
     st_let(name, _, bound) => "let " ++ name ++ " = " ++ bound.value_text(indent),
     st_run(bound) => bound.value_text(indent),
@@ -70,18 +70,18 @@ fn step_text(self: step@compiler/ir/tree, indent: bytes) -> bytes {
   }
 }
 
-fn term_text(self: term@compiler/ir/tree, indent: bytes) -> bytes {
+fn term_text(self: term@compiler/ir/tree, indent: string) -> string {
   self.steps.mapped(|s| indent ++ s.step_text(indent) ++ "\n").joined("")
     ++ indent ++ self.result.value_text(indent) ++ "\n"
 }
 
-fn func_text(self: ir_func@compiler/ir/tree) -> bytes {
+fn func_text(self: ir_func@compiler/ir/tree) -> string {
   self.name ++ "(" ++ self.params.joined(", ") ++ ") " ++ self.body.block_text("") ++ "\n"
 }
 
 fn here() -> pos@compiler/source { pos@compiler/source(file: "t.qdx", line: 1, col: 1) }
 
-fn var(name: bytes) -> atom@compiler/ir/tree { atom@compiler/ir/tree(at: here(), kind: a_var@compiler/ir/tree(name: name)) }
+fn var(name: string) -> atom@compiler/ir/tree { atom@compiler/ir/tree(at: here(), kind: a_var@compiler/ir/tree(name: name)) }
 
 fn val(kind: value_kind@compiler/ir/tree) -> value@compiler/ir/tree { value@compiler/ir/tree(at: here(), kind: kind) }
 

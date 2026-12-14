@@ -1,39 +1,39 @@
 const vec_read_case = "m_vec_at"
 
-record wanted { func: bytes, name: bytes, slot: option[i64] }
+record wanted { func: string, name: string, slot: option[i64] }
 
 record tracing {
   report: ownership@compiler/ir/unique,
-  funcs: map[bytes, ir_func@compiler/ir/tree],
-  passed: map[bytes, list[owner_note@compiler/ir/unique]],
-  held: map[bytes, list[owner_note@compiler/ir/unique]]
+  funcs: map[string, ir_func@compiler/ir/tree],
+  passed: map[string, list[owner_note@compiler/ir/unique]],
+  held: map[string, list[owner_note@compiler/ir/unique]]
 }
 
-record traced { seen: map[bytes, bool], causes: i64, lines: list[bytes] }
+record traced { seen: map[string, bool], causes: i64, lines: list[string] }
 
 union binding {
   of_value(value: value@compiler/ir/tree, slot: option[i64]),
   of_case()
 }
 
-fn place_text(self: pos@compiler/source) -> bytes {
+fn place_text(self: pos@compiler/source) -> string {
   self.file ++ ":" ++ self.line.to_text() ++ ":" ++ self.col.to_text()
 }
 
-fn wanted_text(self: wanted) -> bytes {
+fn wanted_text(self: wanted) -> string {
   self.name ++ (match self.slot { some(slot) => "." ++ slot.to_text(), none() => "" })
 }
 
-fn held_key(func: bytes, name: bytes) -> bytes { func ++ " " ++ name }
+fn held_key(func: string, name: string) -> string { func ++ " " ++ name }
 
-fn passed_key(callee: bytes, index: i64) -> bytes { callee ++ " " ++ index.to_text() }
+fn passed_key(callee: string, index: i64) -> string { callee ++ " " ++ index.to_text() }
 
-fn with_note(self: map[bytes, list[owner_note@compiler/ir/unique]], key: bytes, note: owner_note@compiler/ir/unique)
-  -> map[bytes, list[owner_note@compiler/ir/unique]] {
+fn with_note(self: map[string, list[owner_note@compiler/ir/unique]], key: string, note: owner_note@compiler/ir/unique)
+  -> map[string, list[owner_note@compiler/ir/unique]] {
   self.with_entry(key, cons(head: note, tail: self.notes_at(key)))
 }
 
-fn notes_at(self: map[bytes, list[owner_note@compiler/ir/unique]], key: bytes) -> list[owner_note@compiler/ir/unique] {
+fn notes_at(self: map[string, list[owner_note@compiler/ir/unique]], key: string) -> list[owner_note@compiler/ir/unique] {
   match self.value_of(key) {
     some(notes) => notes,
     none() => []
@@ -78,7 +78,7 @@ fn owns(self: owner_note@compiler/ir/unique, slot: option[i64]) -> bool {
   }
 }
 
-fn shared_text(self: shared_use@compiler/ir/unique) -> bytes {
+fn shared_text(self: shared_use@compiler/ir/unique) -> string {
   match self {
     passed_twice() => "it is given twice to the same call",
     read_after() => "it is read again later",
@@ -86,20 +86,20 @@ fn shared_text(self: shared_use@compiler/ir/unique) -> bytes {
   }
 }
 
-fn index_in(self: list[bytes], name: bytes, at: i64) -> i64 {
+fn index_in(self: list[string], name: string, at: i64) -> i64 {
   match self {
     nil() => -1,
     cons(head, tail) => if head == name { at } else { tail.index_in(name, at + 1) }
   }
 }
 
-fn bindings(self, name: bytes, so_far: list[binding]) -> list[binding] derived {
+fn bindings(self, name: string, so_far: list[binding]) -> list[binding] derived {
   self.fold_fields(so_far, |seen, field| {
     if type_holds[field.type, step@compiler/ir/tree]() { field.value.bindings(name, seen) } else { seen }
   })
 }
 
-fn bindings(self: step@compiler/ir/tree, name: bytes, so_far: list[binding]) -> list[binding] {
+fn bindings(self: step@compiler/ir/tree, name: string, so_far: list[binding]) -> list[binding] {
   match self {
     st_let(bound, _, value) =>
       value.bindings(name, if bound == name { cons(head: of_value(value: value, slot: none()), tail: so_far) } else { so_far }),
@@ -111,17 +111,17 @@ fn bindings(self: step@compiler/ir/tree, name: bytes, so_far: list[binding]) -> 
   }
 }
 
-fn bindings(self: ir_arm@compiler/ir/tree, name: bytes, so_far: list[binding]) -> list[binding] {
+fn bindings(self: ir_arm@compiler/ir/tree, name: string, so_far: list[binding]) -> list[binding] {
   self.body.bindings(name, if self.bound_names().contains(name) { cons(head: of_case(), tail: so_far) } else { so_far })
 }
 
-fn indent_of(depth: i64) -> bytes { if depth <= 0 { "" } else { indent_step ++ indent_of(depth - 1) } }
+fn indent_of(depth: i64) -> string { if depth <= 0 { "" } else { indent_step ++ indent_of(depth - 1) } }
 
-fn with_line(self: traced, depth: i64, text: bytes) -> traced {
+fn with_line(self: traced, depth: i64, text: string) -> traced {
   self with { lines: cons(head: indent_of(depth) ++ text ++ "\n", tail: self.lines) }
 }
 
-fn with_cause(self: traced, depth: i64, text: bytes) -> traced {
+fn with_cause(self: traced, depth: i64, text: string) -> traced {
   self.with_line(depth, "CAUSE " ++ text) with { causes: self.causes + 1 }
 }
 
@@ -134,11 +134,11 @@ test kept_if_caused_drops_the_lines_of_a_path_that_reaches_no_cause {
     and before.with_line(1, "a").with_cause(2, "b").kept_if_caused(before).lines == ["    CAUSE b\n", "  a\n"]
 }
 
-fn under_line(self: traced, depth: i64, text: bytes, follow: fn(traced) -> traced) -> traced {
+fn under_line(self: traced, depth: i64, text: string, follow: fn(traced) -> traced) -> traced {
   follow(self.with_line(depth, text)).kept_if_caused(self)
 }
 
-fn seen_once(self: traced, key: bytes, depth: i64, subject: bytes, follow: fn(traced) -> traced) -> traced {
+fn seen_once(self: traced, key: string, depth: i64, subject: string, follow: fn(traced) -> traced) -> traced {
   match self.seen.value_of(key) {
     some(caused) => if caused { self.with_line(depth, subject ++ " is explained above") with { causes: self.causes + 1 } } else { self },
     none() => {
@@ -148,14 +148,14 @@ fn seen_once(self: traced, key: bytes, depth: i64, subject: bytes, follow: fn(tr
   }
 }
 
-fn traced_atom(self: tracing, so_far: traced, func: bytes, a: atom@compiler/ir/tree, slot: option[i64], depth: i64) -> traced {
+fn traced_atom(self: tracing, so_far: traced, func: string, a: atom@compiler/ir/tree, slot: option[i64], depth: i64) -> traced {
   match a.kind {
     a_var(name) => self.traced_name(so_far, wanted(func: func, name: name, slot: slot), depth),
     a_int(_) | a_bool(_) | a_bytes(_) | a_fn(_) => so_far
   }
 }
 
-fn traced_value(self: tracing, so_far: traced, func: bytes, v: value@compiler/ir/tree, slot: option[i64], depth: i64) -> traced {
+fn traced_value(self: tracing, so_far: traced, func: string, v: value@compiler/ir/tree, slot: option[i64], depth: i64) -> traced {
   match v.kind {
     v_atom(a) => self.traced_atom(so_far, func, a, slot, depth),
     v_get(target, index, _) => match slot {
@@ -200,7 +200,7 @@ fn traced_value(self: tracing, so_far: traced, func: bytes, v: value@compiler/ir
   }
 }
 
-fn traced_return(self: tracing, so_far: traced, label: bytes, slot: option[i64], depth: i64) -> traced {
+fn traced_return(self: tracing, so_far: traced, label: string, slot: option[i64], depth: i64) -> traced {
   let what = wanted(func: label, name: "the result", slot: slot).wanted_text();
   match self.funcs.value_of(label) {
     none() => so_far,
@@ -209,7 +209,7 @@ fn traced_return(self: tracing, so_far: traced, label: bytes, slot: option[i64],
   }
 }
 
-fn only_reads(self: tracing, callee: bytes, index: i64) -> bool {
+fn only_reads(self: tracing, callee: string, index: i64) -> bool {
   match self.report.borrowed.value_of(callee) {
     some(flags) => flags.flag_at(index),
     none() => false
@@ -225,7 +225,7 @@ fn sharing_uses(self: tracing, w: wanted) -> list[owner_note@compiler/ir/unique]
   })
 }
 
-fn sharing_line(self: owner_note@compiler/ir/unique) -> bytes {
+fn sharing_line(self: owner_note@compiler/ir/unique) -> string {
   let reason = match self.shared { some(shared) => shared.shared_text(), none() => "" };
   (match self.used {
     passed_to(callee, _) => self.held ++ " is passed to " ++ callee,
@@ -284,7 +284,7 @@ fn traced_update(self: tracing, so_far: traced, n: owner_note@compiler/ir/unique
   }
 }
 
-fn ownership_text(self: ir_program@compiler/ir/tree, name: bytes) -> bytes {
+fn ownership_text(self: ir_program@compiler/ir/tree, name: string) -> string {
   let split = self.with_owned_variants@compiler/ir/unique();
   let trace = split.tracing_of();
   split.program_funcs().filtered(|f| f.name.is_named(name)).folded(traced(seen: empty_map(), causes: 0, lines: []), |t, f| {
@@ -294,7 +294,7 @@ fn ownership_text(self: ir_program@compiler/ir/tree, name: bytes) -> bytes {
   }).lines.reversed().joined("")
 }
 
-fn before_pass(self: ir_program@compiler/ir/tree, steps: list[ir_pass@compiler/ir], name: bytes) -> ir_program@compiler/ir/tree {
+fn before_pass(self: ir_program@compiler/ir/tree, steps: list[ir_pass@compiler/ir], name: string) -> ir_program@compiler/ir/tree {
   match steps {
     nil() => self,
     cons(head, tail) => if head.name == name { self } else { region { (head.run)(self) }.before_pass(tail, name) }

@@ -4,10 +4,10 @@ const compiler_pin = "compiler "
 
 const compiler_directory = "compiler"
 
-fn compiler_source(self: bytes) -> option[bytes] {
+fn compiler_source(self: string) -> option[string] {
   self.lines().first_where(|line| line.starts_at(compiler_pin, 0)).mapped(|line| {
     let rest = line.slice(compiler_pin.len(), line.len());
-    rest.slice(0, rest.index_of_byte(' ', 0))
+    rest.slice(0, rest.index_of(" ", 0).unwrap_or(rest.len()))
   })
 }
 test compiler_source_reads_the_source_of_the_compiler_pin {
@@ -15,7 +15,7 @@ test compiler_source_reads_the_source_of_the_compiler_pin {
     and "engine ../engine - 11\n".compiler_source() == none()
 }
 
-fn checkout_of(source: bytes, repository: bytes) -> bytes {
+fn checkout_of(source: string, repository: string) -> string {
   let absolute = if source.starts_at("/", 0) { source } else { repository ++ source };
   if absolute.ends_with(compiler_directory) { absolute.slice(0, absolute.len() - compiler_directory.len()) }
   else { absolute ++ "/../" }
@@ -25,7 +25,7 @@ test checkout_of_is_the_directory_holding_the_compiler_library {
     and checkout_of("/src/qdx/compiler", "/home/u/qdx-ir/") == "/src/qdx/"
 }
 
-fn repository_of(executable: bytes) -> bytes {
+fn repository_of(executable: string) -> string {
   let build_directory = executable.directory_part@std/io();
   build_directory.slice(0, build_directory.len() - 1).directory_part@std/io()
 }
@@ -33,13 +33,13 @@ test repository_of_is_the_parent_of_the_directory_holding_the_program {
   repository_of("/home/u/qdx-ir/build/qdx-ir") == "/home/u/qdx-ir/"
 }
 
-fn checkout_root() -> bytes {
+fn checkout_root() -> string {
   let executable = match own_path@std/process() {
     ok(path) => path,
     err(_) => panic("qdx ir cannot find its own path, so it cannot find the qdx checkout its compiler comes from")
   };
   let repository = repository_of(executable);
-  let lock = match read_file@std/io(repository ++ lock_file) {
+  let lock = match read_text@std/io(repository ++ lock_file) {
     ok(text) => text,
     err(_) => panic("qdx ir cannot read {}{}, so build it with qdx inside its repository", repository, lock_file)
   };

@@ -1,22 +1,22 @@
-record shown_func { name: bytes, text: bytes }
+record shown_func { name: string, text: string }
 
 const label_continuations = "@[$%"
 
-fn is_named(self: bytes, wanted: bytes) -> bool {
+fn is_named(self: string, wanted: string) -> bool {
   self == wanted or (self.len() > wanted.len() and self.starts_at(wanted, 0)
-    and label_continuations.index_of_byte(self.byte_at(wanted.len()), 0) < label_continuations.len())
+    and label_continuations.to_bytes().index_of_byte(self.byte_at(wanted.len()), 0) < label_continuations.len())
 }
 test is_named_matches_a_whole_label_or_a_name_with_its_address_and_copies {
   "twice@sample".is_named("twice") and "twice@sample".is_named("twice@sample")
-    and "probe_insert@std/collections/map[bytes, bool]".is_named("probe_insert")
+    and "probe_insert@std/collections/map[string, bool]".is_named("probe_insert")
     and "drain$loop".is_named("drain") and not "twice_more@sample".is_named("twice")
 }
 
-fn matching(self: ir_program@compiler/ir/tree, wanted: bytes) -> list[shown_func] {
+fn matching(self: ir_program@compiler/ir/tree, wanted: string) -> list[shown_func] {
   self.program_funcs().filtered(|f| f.name.is_named(wanted)).mapped(|f| shown_func(name: f.name, text: f.func_text()))
 }
 
-fn change_text(self: shown_func, stage: bytes, before: list[shown_func]) -> bytes {
+fn change_text(self: shown_func, stage: string, before: list[shown_func]) -> string {
   match before.first_where(|b| b.name == self.name) {
     some(old) => if old.text == self.text { "== " ++ stage ++ " " ++ self.name ++ " unchanged\n" }
       else { "== " ++ stage ++ " " ++ self.name ++ "\n" ++ self.text },
@@ -24,7 +24,7 @@ fn change_text(self: shown_func, stage: bytes, before: list[shown_func]) -> byte
   }
 }
 
-fn report(stage: bytes, now: list[shown_func], before: list[shown_func]) -> bytes {
+fn report(stage: string, now: list[shown_func], before: list[shown_func]) -> string {
   now.mapped(|f| f.change_text(stage, before)).joined("")
     ++ before.filtered(|b| now.first_where(|f| f.name == b.name) == none())
       .mapped(|b| "== " ++ stage ++ " " ++ b.name ++ " is gone\n").joined("")
@@ -35,7 +35,7 @@ test report_shows_changed_functions_and_names_unchanged_and_gone_ones {
   report("inline", now, before) == "== inline f unchanged\n== inline g\nb2\n== inline h is gone\n"
 }
 
-fn explored(self: list[ir_pass@compiler/ir], program: ir_program@compiler/ir/tree, before: list[shown_func], wanted: bytes) -> i64 {
+fn explored(self: list[ir_pass@compiler/ir], program: ir_program@compiler/ir/tree, before: list[shown_func], wanted: string) -> i64 {
   match self {
     nil() => 0,
     cons(head, tail) => {
