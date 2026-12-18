@@ -55,13 +55,13 @@ fn tracing_of(self: ir_program@compiler/ir/tree) -> tracing {
 fn owns_slot(self: field_owner@compiler/ir/unique, slot: i64) -> bool {
   match self {
     fo_all(excluded) => not excluded.contains(slot),
-    fo_slots(flags) => flags.flag_at(slot)
+    fo_slots(flags, _) => flags.flag_at(slot)
   }
 }
 test owns_slot_reads_both_ways_an_owner_is_written {
   fo_all@compiler/ir/unique(excluded: [1]).owns_slot(0) and not fo_all@compiler/ir/unique(excluded: [1]).owns_slot(1)
-    and fo_slots@compiler/ir/unique(flags: [false, true]).owns_slot(1)
-    and not fo_slots@compiler/ir/unique(flags: [false, true]).owns_slot(2)
+    and fo_slots@compiler/ir/unique(flags: [false, true], inner: []).owns_slot(1)
+    and not fo_slots@compiler/ir/unique(flags: [false, true], inner: []).owns_slot(2)
 }
 
 fn flag_at(self: list[bool], index: i64) -> bool {

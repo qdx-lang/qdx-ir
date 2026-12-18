@@ -26,20 +26,20 @@ test checkout_of_is_the_directory_holding_the_compiler_library {
 }
 
 fn repository_of(executable: string) -> string {
-  let build_directory = executable.directory_part@std/io();
-  build_directory.slice(0, build_directory.len() - 1).directory_part@std/io()
+  let build_directory = executable.directory_part@std/os();
+  build_directory.slice(0, build_directory.len() - 1).directory_part@std/os()
 }
 test repository_of_is_the_parent_of_the_directory_holding_the_program {
   repository_of("/home/u/qdx-ir/build/qdx-ir") == "/home/u/qdx-ir/"
 }
 
 fn checkout_root() -> string {
-  let executable = match own_path@std/process() {
+  let executable = match own_path@std/os() {
     ok(path) => path,
     err(_) => panic("qdx ir cannot find its own path, so it cannot find the qdx checkout its compiler comes from")
   };
   let repository = repository_of(executable);
-  let lock = match read_text@std/io(repository ++ lock_file) {
+  let lock = match read_text@std/os(repository ++ lock_file) {
     ok(text) => text,
     err(_) => panic("qdx ir cannot read {}{}, so build it with qdx inside its repository", repository, lock_file)
   };
