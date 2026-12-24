@@ -1,134 +1,153 @@
-const indent_step = "  "
+const indent_step: string = "  "
+
+fn is_capital(letter: u8) -> bool { letter >= 'A' and letter <= 'Z' }
+
+fn second_capital(self: string, at: i64) -> i64 {
+  if at >= self.len() { self.len() }
+  else if is_capital(self.byte_at(at)) { at }
+  else { self.second_capital(at + 1) }
+}
+
+fn to_snake(self: string, at: i64) -> string {
+  if at >= self.len() { "" }
+  else {
+    let letter = self.byte_at(at);
+    let prefix = if at > 0 and is_capital(letter) { "_" } else { "" };
+    let lower = if is_capital(letter) { letter + 32 } else { letter };
+    format("{prefix}{}{}", raw_string(lower.byte()), self.to_snake(at + 1))
+  }
+}
 
 fn without_prefix(self: string) -> string {
-  let underscore = self.index_of("_", 0).unwrap_or(self.len());
-  if underscore >= self.len() { self } else { self.slice(underscore + 1, self.len()) }
+  let start = self.second_capital(1);
+  if start >= self.len() { self } else { self.slice(start, self.len()).to_snake(0) }
 }
-test without_prefix_drops_the_part_before_the_first_underscore {
-  "arith_sub".without_prefix() == "sub" and "m_vec_pushed".without_prefix() == "vec_pushed" and "plain".without_prefix() == "plain"
+test without_prefix_drops_the_first_word_and_spells_the_rest_in_snake_case {
+  "ArithSub".without_prefix() == "sub" and "MVecPushed".without_prefix() == "vec_pushed"
+    and "IkI64".without_prefix() == "i64" and "plain".without_prefix() == "plain"
 }
 
-fn builtin_name(self: machine_op@compiler/check/builtins) -> string {
+fn builtin_name(self: MachineOp@compiler/check/builtins) -> string {
   match self {
-    m_vec(op) => format("vec_{}", op.case_name().without_prefix()),
-    m_raw(op) => format("raw_{}", op.case_name().without_prefix()),
-    m_simd(op) => match op {
-      so_float(fop, _) => format("simd_float_{}", fop.case_name().without_prefix()),
-      so_splat(..) | so_load_le(..) | so_to_bytes() | so_lane(..) | so_bitcast()
-        | so_add(..) | so_sub(..) | so_mul(..) | so_and() | so_or() | so_xor() | so_andn() | so_not()
-        | so_shl(..) | so_shr(..) | so_shr_zero(..) | so_ror(..) | so_cmpeq(..) | so_cmpgt(..)
-        | so_movemask() | so_eq() | so_ne() | so_shuffle_bytes()
-        | so_unpack_lo32() | so_unpack_hi32() | so_unpack_lo64() | so_unpack_hi64()
-        | so_permute_lo128() | so_permute_hi128() => format("simd_{}", op.case_name().without_prefix())
+    MVec(op) => format("vec_{}", op.case_name().without_prefix()),
+    MRaw(op) => format("raw_{}", op.case_name().without_prefix()),
+    MSimd(op) => match op {
+      SoFloat(fop, _) => format("simd_float_{}", fop.case_name().without_prefix()),
+      SoSplat(..) | SoLoadLe(..) | SoToBytes() | SoLane(..) | SoBitcast()
+        | SoAdd(..) | SoSub(..) | SoMul(..) | SoAnd() | SoOr() | SoXor() | SoAndn() | SoNot()
+        | SoShl(..) | SoShr(..) | SoShrZero(..) | SoRor(..) | SoCmpeq(..) | SoCmpgt(..)
+        | SoMovemask() | SoEq() | SoNe() | SoShuffleBytes()
+        | SoUnpackLo32() | SoUnpackHi32() | SoUnpackLo64() | SoUnpackHi64()
+        | SoPermuteLo128() | SoPermuteHi128() => format("simd_{}", op.case_name().without_prefix())
     },
-    m_float(op) => match op {
-      fo_unstopped(uop, _) => format("float_unstopped_{}", uop.case_name().without_prefix()),
-      fo_rounded(to, _) => format("float_{}", to.case_name().without_prefix()),
-      fo_constant(..) | fo_add(..) | fo_sub(..) | fo_mul(..) | fo_div(..) | fo_neg(..)
-        | fo_compare(..) | fo_from_int(..) | fo_to_int(..) | fo_resized(..)
-        | fo_sqrt(..) | fo_abs(..) | fo_min(..) | fo_max(..) | fo_mul_add(..)
-        | fo_to_bits(..) | fo_from_bits(..) | fo_from_words() | fo_word(..) => format("float_{}", op.case_name().without_prefix())
+    MFloat(op) => match op {
+      FoUnstopped(uop, _) => format("float_unstopped_{}", uop.case_name().without_prefix()),
+      FoRounded(to, _) => format("float_{}", to.case_name().without_prefix()),
+      FoConstant(..) | FoAdd(..) | FoSub(..) | FoMul(..) | FoDiv(..) | FoNeg(..)
+        | FoCompare(..) | FoFromInt(..) | FoToInt(..) | FoResized(..)
+        | FoSqrt(..) | FoAbs(..) | FoMin(..) | FoMax(..) | FoMulAdd(..)
+        | FoToBits(..) | FoFromBits(..) | FoFromWords() | FoWord(..) => format("float_{}", op.case_name().without_prefix())
     },
-    m_halt() | m_stop() | m_len() | m_heap_offset() | m_page_offset() | m_extern(..) | m_heap_size() | m_byte() | m_no_pointer()
-      | m_byte_at() | m_byte_at_unchecked() | m_slice() | m_expect() | m_rotate_right(..) | m_rotate_left(..)
-      | m_load_le(..) | m_swap_bytes(..) | m_mul_high(..) | m_leading_zeros(..) | m_overflows(..) | m_compared_int(..)
-      | m_compared_bytes() | m_function_hash() | m_fn_case_index() | m_case_number(..) | m_function_count(..)
-      | m_function_at(..) | m_function_hash_at(..) | m_closure(..) | m_fn_case_of(..) | m_opaque(..) =>
+    MHalt() | MStop() | MLen() | MHeapOffset() | MPageOffset() | MExtern(..) | MHeapSize() | MByte() | MNoPointer()
+      | MByteAt() | MByteAtUnchecked() | MSlice() | MExpect() | MRotateRight(..) | MRotateLeft(..)
+      | MLoadLe(..) | MSwapBytes(..) | MMulHigh(..) | MLeadingZeros(..) | MOverflows(..) | MComparedInt(..)
+      | MComparedBytes() | MFunctionHash() | MFnCaseIndex() | MCaseNumber(..) | MFunctionCount(..)
+      | MFunctionAt(..) | MFunctionHashAt(..) | MClosure(..) | MFnCaseOf(..) | MOpaque(..) =>
       self.case_name().without_prefix()
   }
 }
 test builtin_name_unpacks_nested_machine_ops {
-  m_vec@compiler/check/builtins(op: vo_pushed@compiler/check/builtins(elem: t_i64@compiler/source())).builtin_name() == "vec_pushed"
-    and m_raw@compiler/check/builtins(op: ro_alloc@compiler/check/builtins()).builtin_name() == "raw_alloc"
-    and m_float@compiler/check/builtins(op: fo_add@compiler/check/builtins(kind: fk_f64@compiler/source())).builtin_name() == "float_add"
-    and m_len@compiler/check/builtins().builtin_name() == "len"
+  MVec@compiler/check/builtins(op: VoPushed@compiler/check/builtins(elem: t_i64@compiler/source())).builtin_name() == "vec_pushed"
+    and MRaw@compiler/check/builtins(op: RoAlloc@compiler/check/builtins()).builtin_name() == "raw_alloc"
+    and MFloat@compiler/check/builtins(op: FoAdd@compiler/check/builtins(kind: FkF64@compiler/source())).builtin_name() == "float_add"
+    and MLen@compiler/check/builtins().builtin_name() == "len"
 }
 
-fn atom_text(self: atom@compiler/ir/tree) -> string {
+fn atom_text(self: Atom@compiler/ir/tree) -> string {
   match self.kind {
-    a_var(name) => name,
-    a_int(value) => value.to_text(),
-    a_bool(value) => if value { "true" } else { "false" },
-    a_bytes(text) => text.show(),
-    a_fn(name) => format("&{name}")
+    AVar(name) => name,
+    AInt(value) => value.to_text(),
+    ABool(value) => if value { "true" } else { "false" },
+    ABytes(text) => text.show(),
+    AFn(name) => format("&{name}")
   }
 }
 
-fn atoms_text(self: list[atom@compiler/ir/tree]) -> string { self.map(|a| a.atom_text()).join(", ") }
+fn atoms_text(self: List[Atom@compiler/ir/tree]) -> string { self.map(|a| a.atom_text()).join(", ") }
 
-fn block_text(self: term@compiler/ir/tree, indent: string) -> string {
+fn block_text(self: Term@compiler/ir/tree, indent: string) -> string {
   format("{{\n{}{indent}}}", self.term_text(format("{indent}{indent_step}")))
 }
 
-fn case_text(self: ir_case@compiler/ir/tree) -> string {
+fn case_text(self: IrCase@compiler/ir/tree) -> string {
   format("#{}({})", self.case_index, self.binders.join(", "))
 }
 
-fn arm_text(self: ir_arm@compiler/ir/tree, indent: string) -> string {
+fn arm_text(self: IrArm@compiler/ir/tree, indent: string) -> string {
   let inner = format("{indent}{indent_step}");
   format("{inner}{} => {}\n", self.cases.map(|c| c.case_text()).join(" | "), self.body.block_text(inner))
 }
 
-fn placed_text(self: list[placed_atom@compiler/ir/tree]) -> string {
+fn placed_text(self: List[PlacedAtom@compiler/ir/tree]) -> string {
   self.map(|p| format("{}: {}", p.slot, p.value.atom_text())).join(", ")
 }
 
-fn value_text(self: value@compiler/ir/tree, indent: string) -> string {
+fn value_text(self: Value@compiler/ir/tree, indent: string) -> string {
   match self.kind {
-    v_atom(a) => a.atom_text(),
-    v_neg(_, operand) => format("-{}", operand.atom_text()),
-    v_not(operand) => format("not {}", operand.atom_text()),
-    v_binary(op, _, _, left, right) => format("{} {} {}", left.atom_text(), op.case_name().without_prefix(), right.atom_text()),
-    v_cast(_, to, operand) => format("{} as {}", operand.atom_text(), to.case_name().without_prefix()),
-    v_short(op, left, right) => format("{} {} {}", left.atom_text(), op.case_name().without_prefix(), right.block_text(indent)),
-    v_compare(op, _, left, right) => format("{} {} {}", left.atom_text(), op.case_name().without_prefix(), right.atom_text()),
-    v_if(cond, then_term, else_term) =>
+    VAtom(a) => a.atom_text(),
+    VNeg(_, operand) => format("-{}", operand.atom_text()),
+    VNot(operand) => format("not {}", operand.atom_text()),
+    VBinary(op, _, left, right) => format("{} {} {}", left.atom_text(), op.case_name().without_prefix(), right.atom_text()),
+    VCast(_, to, operand) => format("{} as {}", operand.atom_text(), to.case_name().without_prefix()),
+    VShort(op, left, right) => format("{} {} {}", left.atom_text(), op.case_name().without_prefix(), right.block_text(indent)),
+    VCompare(op, _, left, right) => format("{} {} {}", left.atom_text(), op.case_name().without_prefix(), right.atom_text()),
+    VIf(cond, then_term, else_term) =>
       format("if {} {} else {}", cond.atom_text(), then_term.block_text(indent), else_term.block_text(indent)),
-    v_call(name, type_args, args) => format("{}({})", name.instance_label@compiler/source(type_args), args.atoms_text()),
-    v_call_indirect(callee, args, _) => format("call {}({})", callee.atom_text(), args.atoms_text()),
-    v_builtin(which, args) => format("{}({})", which.builtin_name(), args.atoms_text()),
-    v_make(form, case_index, fields) => {
+    VCall(name, type_args, args) => format("{}({})", name.instance_label@compiler/source(type_args), args.atoms_text()),
+    VCallIndirect(callee, args, _) => format("call {}({})", callee.atom_text(), args.atoms_text()),
+    VBuiltin(which, args) => format("{}({})", which.builtin_name(), args.atoms_text()),
+    VMake(form, case_index, fields) => {
       let tag = if form.is_case() { format(" #{case_index}") } else { "" };
       format("make{tag}({})", fields.placed_text())
     },
-    v_block(body) => body.block_text(indent),
-    v_get(target, index, _) => format("{}.{index}", target.atom_text()),
-    v_region(body, _, _) => format("region {}", body.block_text(indent)),
-    v_switch(scrutinee, arms) =>
+    VBlock(body) => body.block_text(indent),
+    VGet(target, index, _) => format("{}.{index}", target.atom_text()),
+    VRegion(body, _, _) => format("region {}", body.block_text(indent)),
+    VSwitch(scrutinee, arms) =>
       format("match {} {{\n{}{indent}}}", scrutinee.atom_text(), arms.map(|arm| arm.arm_text(indent)).join(""))
   }
 }
 
-fn step_text(self: step@compiler/ir/tree, indent: string) -> string {
+fn step_text(self: Step@compiler/ir/tree, indent: string) -> string {
   match self {
-    st_let(name, _, bound) => format("let {name} = {}", bound.value_text(indent)),
-    st_run(bound) => bound.value_text(indent),
-    st_fields(names, _, bound) => format("let ({}) = {}", names.join(", "), bound.value_text(indent))
+    StLet(name, _, bound) => format("let {name} = {}", bound.value_text(indent)),
+    StRun(bound) => bound.value_text(indent),
+    StFields(names, _, bound) => format("let ({}) = {}", names.join(", "), bound.value_text(indent))
   }
 }
 
-fn term_text(self: term@compiler/ir/tree, indent: string) -> string {
+fn term_text(self: Term@compiler/ir/tree, indent: string) -> string {
   self.steps.map(|s| format("{indent}{}\n", s.step_text(indent))).join("")
     ++ format("{indent}{}\n", self.result.value_text(indent))
 }
 
-fn func_text(self: ir_func@compiler/ir/tree) -> string {
+fn func_text(self: IrFunc@compiler/ir/tree) -> string {
   format("{}({}) {}\n", self.name, self.params.join(", "), self.body.block_text(""))
 }
 
-fn here() -> pos@compiler/source { pos@compiler/source(file: "t.qdx", line: 1, col: 1) }
+fn here() -> Pos@compiler/source { Pos@compiler/source(file: "t.qdx", line: 1, col: 1) }
 
-fn var(name: string) -> atom@compiler/ir/tree { atom@compiler/ir/tree(at: here(), kind: a_var@compiler/ir/tree(name: name)) }
+fn var(name: string) -> Atom@compiler/ir/tree { Atom@compiler/ir/tree(at: here(), kind: AVar@compiler/ir/tree(name: name)) }
 
-fn val(kind: value_kind@compiler/ir/tree) -> value@compiler/ir/tree { value@compiler/ir/tree(at: here(), kind: kind) }
+fn val(kind: ValueKind@compiler/ir/tree) -> Value@compiler/ir/tree { Value@compiler/ir/tree(at: here(), kind: kind) }
 
 test func_text_puts_each_step_on_a_line_and_indents_nested_blocks {
-  let one = atom@compiler/ir/tree(at: here(), kind: a_int@compiler/ir/tree(value: 1));
-  let sum = val(v_binary@compiler/ir/tree(op: arith_add@compiler/check/checked(), kind: ik_i64@compiler/source(), shift_signed: false,
+  let one = Atom@compiler/ir/tree(at: here(), kind: AInt@compiler/ir/tree(value: 1));
+  let sum = val(VBinary@compiler/ir/tree(op: ArithAdd@compiler/check/checked(), kind: IkI64@compiler/source(),
     left: var("x"), right: one));
-  let inner = term@compiler/ir/tree(steps: [], result: val(v_atom@compiler/ir/tree(a: var("y"))));
-  let body = term@compiler/ir/tree(steps: [st_let@compiler/ir/tree(name: "y", made: false, value: sum)],
-    result: val(v_if@compiler/ir/tree(cond: var("c"), then_term: inner, else_term: inner)));
-  ir_func@compiler/ir/tree(name: "f", params: ["x", "c"], param_ymm: [false, false], ret_ymm: false, ret_places: [], body: body).func_text()
+  let inner = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("y"))));
+  let body = Term@compiler/ir/tree(steps: [StLet@compiler/ir/tree(name: "y", made: false, value: sum)],
+    result: val(VIf@compiler/ir/tree(cond: var("c"), then_term: inner, else_term: inner)));
+  IrFunc@compiler/ir/tree(name: "f", params: ["x", "c"], param_ymm: [false, false], ret_ymm: false, ret_places: [], body: body).func_text()
     == "f(x, c) {\n  let y = x add 1\n  if c {\n    y\n  } else {\n    y\n  }\n}\n"
 }

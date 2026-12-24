@@ -1,31 +1,31 @@
-const max_nested_owners = 4
+const max_nested_owners: i64 = 4
 
-record wanted { func: string, name: string, slots: list[i64] }
+record Wanted { func: string, name: string, slots: List[i64] }
 
-record tracing {
-  report: ownership@compiler/ir/unique,
-  funcs: map[string, ir_func@compiler/ir/tree],
-  passed: map[string, list[owner_note@compiler/ir/unique]],
-  held: map[string, list[owner_note@compiler/ir/unique]],
-  updates: map[string, list[owner_note@compiler/ir/unique]]
+record Tracing {
+  report: Ownership@compiler/ir/unique,
+  funcs: Map[string, IrFunc@compiler/ir/tree],
+  passed: Map[string, List[OwnerNote@compiler/ir/unique]],
+  held: Map[string, List[OwnerNote@compiler/ir/unique]],
+  updates: Map[string, List[OwnerNote@compiler/ir/unique]]
 }
 
-record traced { seen: map[string, bool], causes: i64, lines: vec[string] }
+record Traced { seen: Map[string, bool], causes: i64, lines: Vec[string] }
 
-union binding {
-  of_value(value: value@compiler/ir/tree, slot: option[i64]),
-  of_case()
+union Binding {
+  OfValue(value: Value@compiler/ir/tree, slot: Option[i64]),
+  OfCase()
 }
 
-fn place_text(self: pos@compiler/source) -> string {
+fn place_text(self: Pos@compiler/source) -> string {
   format("{}:{}:{}", self.file, self.line, self.col)
 }
 
-fn slots_text(self: list[i64]) -> string {
+fn slots_text(self: List[i64]) -> string {
   self.map(|s| format(".{s}")).join("")
 }
 
-fn wanted_text(self: wanted) -> string {
+fn wanted_text(self: Wanted) -> string {
   format("{}{}", self.name, self.slots.slots_text())
 }
 
@@ -33,92 +33,92 @@ fn held_key(func: string, name: string) -> string { format("{func} {name}") }
 
 fn passed_key(callee: string, index: i64) -> string { format("{callee} {index}") }
 
-fn notes_at(self: map[string, list[owner_note@compiler/ir/unique]], key: string) -> list[owner_note@compiler/ir/unique] {
+fn notes_at(self: Map[string, List[OwnerNote@compiler/ir/unique]], key: string) -> List[OwnerNote@compiler/ir/unique] {
   self.value_of(key).unwrap_or([])
 }
 
-fn add_note(self: &mut map[string, list[owner_note@compiler/ir/unique]], key: string, note: owner_note@compiler/ir/unique) -> () {
-  self = self.with_entry(key, cons(head: note, tail: self.notes_at(key)));
+fn add_note(self: &mut Map[string, List[OwnerNote@compiler/ir/unique]], key: string, note: OwnerNote@compiler/ir/unique) -> () {
+  self = self.with_entry(key, Cons(head: note, tail: self.notes_at(key)));
 }
 
-fn index_updates(notes: list[owner_note@compiler/ir/unique],
-  updates: &mut map[string, list[owner_note@compiler/ir/unique]]) -> () {
+fn index_updates(notes: List[OwnerNote@compiler/ir/unique],
+  updates: &mut Map[string, List[OwnerNote@compiler/ir/unique]]) -> () {
   match notes {
-    nil() => (),
-    cons(n, tail) => {
+    Nil() => (),
+    Cons(n, tail) => {
       match n.used {
-        updated() => updates.add_note(n.func, n),
-        passed_to(..) | field_read(_) | put_in_record() => ()
+        Updated() => updates.add_note(n.func, n),
+        PassedTo(..) | FieldRead(_) | PutInRecord() => ()
       };
       index_updates(tail, &mut updates);
     }
   }
 }
 
-fn index_trace_notes(notes: list[owner_note@compiler/ir/unique],
-  passed: &mut map[string, list[owner_note@compiler/ir/unique]],
-  held: &mut map[string, list[owner_note@compiler/ir/unique]]) -> () {
+fn index_trace_notes(notes: List[OwnerNote@compiler/ir/unique],
+  passed: &mut Map[string, List[OwnerNote@compiler/ir/unique]],
+  held: &mut Map[string, List[OwnerNote@compiler/ir/unique]]) -> () {
   match notes {
-    nil() => (),
-    cons(n, tail) => {
+    Nil() => (),
+    Cons(n, tail) => {
       held.add_note(held_key(n.func, n.held), n);
       match n.used {
-        passed_to(callee, index) => passed.add_note(passed_key(callee, index), n),
-        updated() | field_read(_) | put_in_record() => ()
+        PassedTo(callee, index) => passed.add_note(passed_key(callee, index), n),
+        Updated() | FieldRead(_) | PutInRecord() => ()
       };
       index_trace_notes(tail, &mut passed, &mut held);
     }
   }
 }
 
-fn tracing_of(self: ir_program@compiler/ir/tree, report: ownership@compiler/ir/unique,
-  updates: map[string, list[owner_note@compiler/ir/unique]], full: bool) -> tracing {
+fn tracing_of(self: IrProgram@compiler/ir/tree, report: Ownership@compiler/ir/unique,
+  updates: Map[string, List[OwnerNote@compiler/ir/unique]], full: bool) -> Tracing {
   if not full {
-    tracing(report: report, funcs: empty_map(), passed: empty_map(), held: empty_map(), updates: updates)
+    Tracing(report: report, funcs: empty_map(), passed: empty_map(), held: empty_map(), updates: updates)
   } else {
     let funcs = self.program_funcs().fold(empty_map(), |m, f| m.with_entry(f.name, f));
-    let mut passed: map[string, list[owner_note@compiler/ir/unique]] = empty_map();
-    let mut held: map[string, list[owner_note@compiler/ir/unique]] = empty_map();
+    let mut passed: Map[string, List[OwnerNote@compiler/ir/unique]] = empty_map();
+    let mut held: Map[string, List[OwnerNote@compiler/ir/unique]] = empty_map();
     index_trace_notes(report.notes.reverse(), &mut passed, &mut held);
-    tracing(report: report, funcs: funcs, passed: passed, held: held, updates: updates)
+    Tracing(report: report, funcs: funcs, passed: passed, held: held, updates: updates)
   }
 }
 
-fn flag_at(self: list[bool], index: i64) -> bool {
+fn flag_at(self: List[bool], index: i64) -> bool {
   match self {
-    nil() => false,
-    cons(head, tail) => if index == 0 { head } else { tail.flag_at(index - 1) }
+    Nil() => false,
+    Cons(head, tail) => if index == 0 { head } else { tail.flag_at(index - 1) }
   }
 }
 
-fn inner_at(self: list[field_owner@compiler/ir/unique], index: i64) -> option[field_owner@compiler/ir/unique] {
+fn inner_at(self: List[FieldOwner@compiler/ir/unique], index: i64) -> Option[FieldOwner@compiler/ir/unique] {
   match self {
-    nil() => none(),
-    cons(head, tail) => if index == 0 { some(value: head) } else { tail.inner_at(index - 1) }
+    Nil() => None(),
+    Cons(head, tail) => if index == 0 { Some(value: head) } else { tail.inner_at(index - 1) }
   }
 }
 
-fn owns_path(self: field_owner@compiler/ir/unique, slots: list[i64]) -> bool {
+fn owns_path(self: FieldOwner@compiler/ir/unique, slots: List[i64]) -> bool {
   match slots {
-    nil() => false,
-    cons(slot, nil()) => match self {
-      fo_all(excluded) => not excluded.contains(slot),
-      fo_slots(flags, _) => flags.flag_at(slot)
+    Nil() => false,
+    Cons(slot, Nil()) => match self {
+      FoAll(excluded) => not excluded.contains(slot),
+      FoSlots(flags, _) => flags.flag_at(slot)
     },
-    cons(slot, rest) => match self {
-      fo_all(excluded) => not excluded.contains(slot),
-      fo_slots(_, inner) => match inner.inner_at(slot) {
-        some(nested) => nested.owns_path(rest),
-        none() => false
+    Cons(slot, rest) => match self {
+      FoAll(excluded) => not excluded.contains(slot),
+      FoSlots(_, inner) => match inner.inner_at(slot) {
+        Some(nested) => nested.owns_path(rest),
+        None() => false
       }
     }
   }
 }
 test owns_path_reads_flat_and_nested_field_owners {
-  let inner = fo_slots@compiler/ir/unique(flags: [false, true], inner: []);
-  let outer = fo_slots@compiler/ir/unique(flags: [true, false], inner: [inner]);
-  fo_all@compiler/ir/unique(excluded: [1]).owns_path([0])
-    and not fo_all@compiler/ir/unique(excluded: [1]).owns_path([1])
+  let inner = FoSlots@compiler/ir/unique(flags: [false, true], inner: []);
+  let outer = FoSlots@compiler/ir/unique(flags: [true, false], inner: [inner]);
+  FoAll@compiler/ir/unique(excluded: [1]).owns_path([0])
+    and not FoAll@compiler/ir/unique(excluded: [1]).owns_path([1])
     and outer.owns_path([0])
     and not outer.owns_path([1])
     and outer.owns_path([0, 1])
@@ -126,85 +126,85 @@ test owns_path_reads_flat_and_nested_field_owners {
     and not outer.owns_path([1, 0])
 }
 
-fn owns(self: owner_note@compiler/ir/unique, slots: list[i64]) -> bool {
+fn owns(self: OwnerNote@compiler/ir/unique, slots: List[i64]) -> bool {
   match slots {
-    nil() => self.owned,
-    cons(..) => self.fields.owns_path(slots)
+    Nil() => self.owned,
+    Cons(..) => self.fields.owns_path(slots)
   }
 }
 
-fn is_vec_read(self: machine_op@compiler/check/builtins) -> bool {
+fn is_vec_read(self: MachineOp@compiler/check/builtins) -> bool {
   match self {
-    m_vec(op) => match op {
-      vo_at(..) | vo_at_unchecked(..) => true,
-      vo_empty() | vo_with_capacity(..) | vo_with_at(..) | vo_pushed(..) | vo_truncated(..)
-        | vo_with_at_in_place(..) | vo_pushed_in_place(..) | vo_truncated_in_place(..) | vo_truncated_unchecked(..) => false
+    MVec(op) => match op {
+      VoAt(..) | VoAtUnchecked(..) => true,
+      VoEmpty() | VoWithCapacity(..) | VoWithAt(..) | VoPushed(..) | VoTruncated(..)
+        | VoWithAtInPlace(..) | VoPushedInPlace(..) | VoTruncatedInPlace(..) | VoTruncatedUnchecked(..) => false
     },
-    m_halt() | m_stop() | m_len() | m_heap_offset() | m_page_offset() | m_extern(..) | m_heap_size() | m_byte() | m_no_pointer()
-      | m_byte_at() | m_byte_at_unchecked() | m_slice() | m_expect() | m_rotate_right(..) | m_rotate_left(..)
-      | m_load_le(..) | m_swap_bytes(..) | m_mul_high(..) | m_leading_zeros(..) | m_overflows(..) | m_compared_int(..)
-      | m_compared_bytes() | m_function_hash() | m_fn_case_index() | m_case_number(..) | m_function_count(..)
-      | m_function_at(..) | m_function_hash_at(..) | m_closure(..) | m_fn_case_of(..) | m_raw(..) | m_simd(..)
-      | m_opaque(..) | m_float(..) => false
+    MHalt() | MStop() | MLen() | MHeapOffset() | MPageOffset() | MExtern(..) | MHeapSize() | MByte() | MNoPointer()
+      | MByteAt() | MByteAtUnchecked() | MSlice() | MExpect() | MRotateRight(..) | MRotateLeft(..)
+      | MLoadLe(..) | MSwapBytes(..) | MMulHigh(..) | MLeadingZeros(..) | MOverflows(..) | MComparedInt(..)
+      | MComparedBytes() | MFunctionHash() | MFnCaseIndex() | MCaseNumber(..) | MFunctionCount(..)
+      | MFunctionAt(..) | MFunctionHashAt(..) | MClosure(..) | MFnCaseOf(..) | MRaw(..) | MSimd(..)
+      | MOpaque(..) | MFloat(..) => false
   }
 }
 test is_vec_read_matches_only_vec_element_reads {
   let int_ty = t_i64@compiler/source();
-  m_vec@compiler/check/builtins(op: vo_at@compiler/check/builtins(elem: int_ty)).is_vec_read()
-    and m_vec@compiler/check/builtins(op: vo_at_unchecked@compiler/check/builtins(elem: int_ty)).is_vec_read()
-    and not m_vec@compiler/check/builtins(op: vo_pushed@compiler/check/builtins(elem: int_ty)).is_vec_read()
-    and not m_len@compiler/check/builtins().is_vec_read()
+  MVec@compiler/check/builtins(op: VoAt@compiler/check/builtins(elem: int_ty)).is_vec_read()
+    and MVec@compiler/check/builtins(op: VoAtUnchecked@compiler/check/builtins(elem: int_ty)).is_vec_read()
+    and not MVec@compiler/check/builtins(op: VoPushed@compiler/check/builtins(elem: int_ty)).is_vec_read()
+    and not MLen@compiler/check/builtins().is_vec_read()
 }
 
-fn shared_text(self: shared_use@compiler/ir/unique) -> string {
+fn shared_text(self: SharedUse@compiler/ir/unique) -> string {
   match self {
-    passed_twice() => "it is given twice to the same call",
-    read_after() => "it is read again later",
-    read_after_block() => "it is read again after the branch"
+    PassedTwice() => "it is given twice to the same call",
+    ReadAfter() => "it is read again later",
+    ReadAfterBlock() => "it is read again after the branch"
   }
 }
 
-fn index_in(self: list[string], name: string, at: i64) -> i64 {
+fn index_in(self: List[string], name: string, at: i64) -> i64 {
   match self {
-    nil() => -1,
-    cons(head, tail) => if head == name { at } else { tail.index_in(name, at + 1) }
+    Nil() => -1,
+    Cons(head, tail) => if head == name { at } else { tail.index_in(name, at + 1) }
   }
 }
 
-fn bindings(self, name: string, so_far: list[binding]) -> list[binding] derived {
+fn bindings(self, name: string, so_far: List[Binding]) -> List[Binding] derived {
   self.fold_fields(so_far, |seen, field| {
-    if type_holds[field.type, step@compiler/ir/tree]() { field.value.bindings(name, seen) } else { seen }
+    if type_holds[field.type, Step@compiler/ir/tree]() { field.value.bindings(name, seen) } else { seen }
   })
 }
 
-fn bindings(self: step@compiler/ir/tree, name: string, so_far: list[binding]) -> list[binding] {
+fn bindings(self: Step@compiler/ir/tree, name: string, so_far: List[Binding]) -> List[Binding] {
   match self {
-    st_let(bound, _, value) =>
-      value.bindings(name, if bound == name { cons(head: of_value(value: value, slot: none()), tail: so_far) } else { so_far }),
-    st_fields(names, _, value) => {
+    StLet(bound, _, value) =>
+      value.bindings(name, if bound == name { Cons(head: OfValue(value: value, slot: None()), tail: so_far) } else { so_far }),
+    StFields(names, _, value) => {
       let slot = names.index_in(name, 0);
-      value.bindings(name, if slot >= 0 { cons(head: of_value(value: value, slot: some(value: slot)), tail: so_far) } else { so_far })
+      value.bindings(name, if slot >= 0 { Cons(head: OfValue(value: value, slot: Some(value: slot)), tail: so_far) } else { so_far })
     },
-    st_run(value) => value.bindings(name, so_far)
+    StRun(value) => value.bindings(name, so_far)
   }
 }
 
-fn bindings(self: ir_arm@compiler/ir/tree, name: string, so_far: list[binding]) -> list[binding] {
-  self.body.bindings(name, if self.bound_names().contains(name) { cons(head: of_case(), tail: so_far) } else { so_far })
+fn bindings(self: IrArm@compiler/ir/tree, name: string, so_far: List[Binding]) -> List[Binding] {
+  self.body.bindings(name, if self.bound_names().contains(name) { Cons(head: OfCase(), tail: so_far) } else { so_far })
 }
 
 fn indent_of(depth: i64) -> string { if depth <= 0 { "" } else { format("{indent_step}{}", indent_of(depth - 1)) } }
 
-fn add_line(self: &mut traced, depth: i64, text: string) -> () {
+fn add_line(self: &mut Traced, depth: i64, text: string) -> () {
   self.lines = self.lines.push(format("{}{text}\n", indent_of(depth)));
 }
 
-fn add_cause(self: &mut traced, depth: i64, text: string) -> () {
+fn add_cause(self: &mut Traced, depth: i64, text: string) -> () {
   self.add_line(depth, format("CAUSE {text}"));
   self.causes = self.causes + 1;
 }
 
-fn under_line(self: &mut traced, depth: i64, text: string, follow: fn(&mut traced) -> ()) -> bool {
+fn under_line(self: &mut Traced, depth: i64, text: string, follow: fn(&mut Traced) -> ()) -> bool {
   let saved_len = self.lines.len();
   let saved_causes = self.causes;
   self.add_line(depth, text);
@@ -214,21 +214,21 @@ fn under_line(self: &mut traced, depth: i64, text: string, follow: fn(&mut trace
   caused
 }
 test under_line_drops_a_path_that_reaches_no_cause {
-  let mut empty = traced(seen: empty_map(), causes: 0, lines: empty_vec());
-  let mut found = traced(seen: empty_map(), causes: 0, lines: empty_vec());
+  let mut empty = Traced(seen: empty_map(), causes: 0, lines: empty_vec());
+  let mut found = Traced(seen: empty_map(), causes: 0, lines: empty_vec());
   not empty.under_line(1, "a", |_| ())
     and found.under_line(1, "a", |t| t.add_cause(2, "b"))
     and empty.lines.to_list() == []
     and found.lines.to_list() == ["  a\n", "    CAUSE b\n"]
 }
 
-fn seen_once(self: &mut traced, key: string, depth: i64, subject: string, follow: fn(&mut traced) -> ()) -> () {
+fn seen_once(self: &mut Traced, key: string, depth: i64, subject: string, follow: fn(&mut Traced) -> ()) -> () {
   match self.seen.value_of(key) {
-    some(caused) => if caused {
+    Some(caused) => if caused {
       self.add_line(depth, format("{subject} is explained above"));
       self.causes = self.causes + 1;
     },
-    none() => {
+    None() => {
       let before_causes = self.causes;
       self.seen = self.seen.with_entry(key, false);
       follow(&mut self);
@@ -237,169 +237,169 @@ fn seen_once(self: &mut traced, key: string, depth: i64, subject: string, follow
   }
 }
 
-fn trace_atom(self: tracing, out: &mut traced, func: string, a: atom@compiler/ir/tree, slots: list[i64], depth: i64) -> () {
+fn trace_atom(self: Tracing, out: &mut Traced, func: string, a: Atom@compiler/ir/tree, slots: List[i64], depth: i64) -> () {
   match a.kind {
-    a_var(name) => self.trace_name(&mut out, wanted(func: func, name: name, slots: slots), depth),
-    a_int(..) | a_bool(..) | a_bytes(..) | a_fn(..) => ()
+    AVar(name) => self.trace_name(&mut out, Wanted(func: func, name: name, slots: slots), depth),
+    AInt(..) | ABool(..) | ABytes(..) | AFn(..) => ()
   }
 }
 
-fn trace_arms(self: tracing, out: &mut traced, func: string, arms: list[ir_arm@compiler/ir/tree], slots: list[i64], depth: i64) -> () {
+fn trace_arms(self: Tracing, out: &mut Traced, func: string, arms: List[IrArm@compiler/ir/tree], slots: List[i64], depth: i64) -> () {
   match arms {
-    nil() => (),
-    cons(arm, tail) => {
+    Nil() => (),
+    Cons(arm, tail) => {
       self.trace_value(&mut out, func, arm.body.result, slots, depth);
       self.trace_arms(&mut out, func, tail, slots, depth);
     }
   }
 }
 
-fn trace_value(self: tracing, out: &mut traced, func: string, v: value@compiler/ir/tree, slots: list[i64], depth: i64) -> () {
+fn trace_value(self: Tracing, out: &mut Traced, func: string, v: Value@compiler/ir/tree, slots: List[i64], depth: i64) -> () {
   match v.kind {
-    v_atom(a) => self.trace_atom(&mut out, func, a, slots, depth),
-    v_get(target, index, _) =>
+    VAtom(a) => self.trace_atom(&mut out, func, a, slots, depth),
+    VGet(target, index, _) =>
       if slots.len() >= max_nested_owners {
         out.add_cause(depth, format("it is nested deeper than {max_nested_owners} record levels at {}, where unique stops tracking fields",
           v.at.place_text()))
       } else {
         out.under_line(depth, format("it is field {index} of {}, read at {}", target.atom_text(), v.at.place_text()),
-          |t| self.trace_atom(&mut t, func, target, cons(head: index, tail: slots), depth + 1));
+          |t| self.trace_atom(&mut t, func, target, Cons(head: index, tail: slots), depth + 1));
       },
-    v_make(_, _, fields) => match slots {
-      nil() => (),
-      cons(index, rest) => match fields.first_where(|f| f.slot == index) {
-        some(placed) => {
+    VMake(_, _, fields) => match slots {
+      Nil() => (),
+      Cons(index, rest) => match fields.first_where(|f| f.slot == index) {
+        Some(placed) => {
           out.under_line(depth, format("it is put in a record at {}", v.at.place_text()),
             |t| self.trace_atom(&mut t, func, placed.value, rest, depth + 1));
         },
-        none() => ()
+        None() => ()
       }
     },
-    v_call(name, type_args, _) => {
+    VCall(name, type_args, _) => {
       let label = name.instance_label@compiler/source(type_args);
       if not self.report.stops.contains(label) {
         let place = format("{label} at {}", v.at.place_text());
-        let follow: fn(&mut traced) -> () = |t| self.trace_return(&mut t, label, slots, depth + 1);
+        let follow: fn(&mut Traced) -> () = |t| self.trace_return(&mut t, label, slots, depth + 1);
         match slots {
-          nil() => if self.report.fresh_ret.value_of(label) != some(value: true) {
+          Nil() => if self.report.fresh_ret.value_of(label) != Some(value: true) {
             out.under_line(depth, format("it is returned by {place}"), follow);
           },
-          cons(..) => match self.report.fresh_fields.value_of(label) {
-            some(fields) => if not fields.owns_path(slots) {
+          Cons(..) => match self.report.fresh_fields.value_of(label) {
+            Some(fields) => if not fields.owns_path(slots) {
               out.under_line(depth, format("it is returned by {place}"), follow);
             },
-            none() => out.add_cause(depth, format("it is in a record returned by {place}, and unique does not look into a function that updates no vec"))
+            None() => out.add_cause(depth, format("it is in a record returned by {place}, and unique does not look into a function that updates no Vec"))
           }
         }
       }
     },
-    v_if(_, then_term, else_term) => {
+    VIf(_, then_term, else_term) => {
       self.trace_value(&mut out, func, then_term.result, slots, depth);
       self.trace_value(&mut out, func, else_term.result, slots, depth);
     },
-    v_switch(_, arms) => self.trace_arms(&mut out, func, arms, slots, depth),
-    v_block(body) | v_region(body, _, _) => self.trace_value(&mut out, func, body.result, slots, depth),
-    v_call_indirect(..) => out.add_cause(depth, format("it is returned by a function value called at {}", v.at.place_text())),
-    v_builtin(which, _) =>
-      if which.is_vec_read() { out.add_cause(depth, format("it is an item read from a vec at {}", v.at.place_text())); },
-    v_neg(..) | v_not(..) | v_binary(..) | v_cast(..) | v_short(..) | v_compare(..) => ()
+    VSwitch(_, arms) => self.trace_arms(&mut out, func, arms, slots, depth),
+    VBlock(body) | VRegion(body, _, _) => self.trace_value(&mut out, func, body.result, slots, depth),
+    VCallIndirect(..) => out.add_cause(depth, format("it is returned by a function value called at {}", v.at.place_text())),
+    VBuiltin(which, _) =>
+      if which.is_vec_read() { out.add_cause(depth, format("it is an item read from a Vec at {}", v.at.place_text())); },
+    VNeg(..) | VNot(..) | VBinary(..) | VCast(..) | VShort(..) | VCompare(..) => ()
   }
 }
 
-fn trace_return(self: tracing, out: &mut traced, label: string, slots: list[i64], depth: i64) -> () {
-  let what = wanted(func: label, name: "the result", slots: slots).wanted_text();
+fn trace_return(self: Tracing, out: &mut Traced, label: string, slots: List[i64], depth: i64) -> () {
+  let what = Wanted(func: label, name: "the result", slots: slots).wanted_text();
   match self.funcs.value_of(label) {
-    none() => (),
-    some(f) => out.seen_once(held_key(label, what), depth, format("{what} of {label}"),
+    None() => (),
+    Some(f) => out.seen_once(held_key(label, what), depth, format("{what} of {label}"),
       |t| self.trace_value(&mut t, label, f.body.result, slots, depth))
   }
 }
 
-fn only_reads(self: tracing, callee: string, index: i64) -> bool {
+fn only_reads(self: Tracing, callee: string, index: i64) -> bool {
   match self.report.borrowed.value_of(callee) {
-    some(flags) => flags.flag_at(index),
-    none() => false
+    Some(flags) => flags.flag_at(index),
+    None() => false
   }
 }
 
-fn sharing_uses(self: tracing, w: wanted) -> list[owner_note@compiler/ir/unique] {
-  self.held.notes_at(held_key(w.func, w.name)).filter(|n| n.shared != none() and match n.used {
-    passed_to(callee, index) => not self.only_reads(callee, index),
-    updated() => false,
-    put_in_record() => true,
-    field_read(read) => match w.slots { cons(slot, _) => slot == read, nil() => false }
+fn sharing_uses(self: Tracing, w: Wanted) -> List[OwnerNote@compiler/ir/unique] {
+  self.held.notes_at(held_key(w.func, w.name)).filter(|n| n.shared != None() and match n.used {
+    PassedTo(callee, index) => not self.only_reads(callee, index),
+    Updated() => false,
+    PutInRecord() => true,
+    FieldRead(read) => match w.slots { Cons(slot, _) => slot == read, Nil() => false }
   })
 }
 
-fn sharing_line(self: owner_note@compiler/ir/unique) -> string {
-  let reason = match self.shared { some(shared) => shared.shared_text(), none() => "" };
+fn sharing_line(self: OwnerNote@compiler/ir/unique) -> string {
+  let reason = match self.shared { Some(shared) => shared.shared_text(), None() => "" };
   let action = match self.used {
-    passed_to(callee, _) => format("{} is passed to {callee}", self.held),
-    updated() => format("{} is updated", self.held),
-    put_in_record() => format("{} is put in a record", self.held),
-    field_read(slot) => format("field {slot} of {} is read", self.held)
+    PassedTo(callee, _) => format("{} is passed to {callee}", self.held),
+    Updated() => format("{} is updated", self.held),
+    PutInRecord() => format("{} is put in a record", self.held),
+    FieldRead(slot) => format("field {slot} of {} is read", self.held)
   };
   format("{action} by {} at {} and {reason}", self.func, self.at.place_text())
 }
 
-fn add_sharing_causes(out: &mut traced, uses: list[owner_note@compiler/ir/unique], depth: i64) -> () {
+fn add_sharing_causes(out: &mut Traced, uses: List[OwnerNote@compiler/ir/unique], depth: i64) -> () {
   match uses {
-    nil() => (),
-    cons(n, tail) => {
+    Nil() => (),
+    Cons(n, tail) => {
       out.add_cause(depth, n.sharing_line());
       add_sharing_causes(&mut out, tail, depth);
     }
   }
 }
 
-fn trace_caller_notes(self: tracing, out: &mut traced, notes: list[owner_note@compiler/ir/unique], w: wanted, depth: i64) -> () {
+fn trace_caller_notes(self: Tracing, out: &mut Traced, notes: List[OwnerNote@compiler/ir/unique], w: Wanted, depth: i64) -> () {
   match notes {
-    nil() => (),
-    cons(n, tail) => {
-      if n.shared != none() { out.add_cause(depth, n.sharing_line()); }
+    Nil() => (),
+    Cons(n, tail) => {
+      if n.shared != None() { out.add_cause(depth, n.sharing_line()); }
       else if not n.owns(w.slots) {
         out.under_line(depth, format("passed as {} by {} at {}", n.held, n.func, n.at.place_text()),
-          |inner| self.trace_name(&mut inner, wanted(func: n.func, name: n.held, slots: w.slots), depth + 1));
+          |inner| self.trace_name(&mut inner, Wanted(func: n.func, name: n.held, slots: w.slots), depth + 1));
       };
       self.trace_caller_notes(&mut out, tail, w, depth);
     }
   }
 }
 
-fn trace_callers(self: tracing, out: &mut traced, w: wanted, index: i64, depth: i64) -> () {
+fn trace_callers(self: Tracing, out: &mut Traced, w: Wanted, index: i64, depth: i64) -> () {
   let notes = self.passed.notes_at(passed_key(w.func, index));
   match notes {
-    nil() => out.add_cause(depth, format("{} is called through a function value, so its callers are not known", w.func)),
-    cons(..) => self.trace_caller_notes(&mut out, notes, w, depth)
+    Nil() => out.add_cause(depth, format("{} is called through a function value, so its callers are not known", w.func)),
+    Cons(..) => self.trace_caller_notes(&mut out, notes, w, depth)
   }
 }
 
-fn trace_bindings(self: tracing, out: &mut traced, found: list[binding], w: wanted, depth: i64) -> () {
+fn trace_bindings(self: Tracing, out: &mut Traced, found: List[Binding], w: Wanted, depth: i64) -> () {
   match found {
-    nil() => (),
-    cons(b, tail) => {
+    Nil() => (),
+    Cons(b, tail) => {
       match b {
-        of_value(value, slot) => {
-          let next_slots = match slot { none() => w.slots, some(index) => cons(head: index, tail: w.slots) };
+        OfValue(value, slot) => {
+          let next_slots = match slot { None() => w.slots, Some(index) => Cons(head: index, tail: w.slots) };
           self.trace_value(&mut out, w.func, value, next_slots, depth);
         },
-        of_case() => out.add_cause(depth, format("{} is bound by a case of a match in {}", w.name, w.func))
+        OfCase() => out.add_cause(depth, format("{} is bound by a case of a match in {}", w.name, w.func))
       };
       self.trace_bindings(&mut out, tail, w, depth);
     }
   }
 }
 
-fn trace_name(self: tracing, out: &mut traced, w: wanted, depth: i64) -> () {
+fn trace_name(self: Tracing, out: &mut Traced, w: Wanted, depth: i64) -> () {
   out.seen_once(held_key(w.func, w.wanted_text()), depth, format("{} in {}", w.wanted_text(), w.func),
     |t| self.trace_origin(&mut t, w, depth))
 }
 
-fn trace_origin(self: tracing, out: &mut traced, w: wanted, depth: i64) -> () {
+fn trace_origin(self: Tracing, out: &mut Traced, w: Wanted, depth: i64) -> () {
   add_sharing_causes(&mut out, self.sharing_uses(w), depth);
   match self.funcs.value_of(w.func) {
-    none() => (),
-    some(f) => {
+    None() => (),
+    Some(f) => {
       let index = f.params.index_in(w.name, 0);
       if index >= 0 { self.trace_callers(&mut out, w, index, depth); }
       self.trace_bindings(&mut out, f.body.bindings(w.name, []), w, depth);
@@ -407,16 +407,16 @@ fn trace_origin(self: tracing, out: &mut traced, w: wanted, depth: i64) -> () {
   }
 }
 
-fn trace_update(self: tracing, out: &mut traced, n: owner_note@compiler/ir/unique) -> () {
+fn trace_update(self: Tracing, out: &mut Traced, n: OwnerNote@compiler/ir/unique) -> () {
   let place = n.at.place_text();
   match n.shared {
-    some(shared) => out.add_line(1, format("{place} copies {} because {}", n.held, shared.shared_text())),
-    none() =>
+    Some(shared) => out.add_line(1, format("{place} copies {} because {}", n.held, shared.shared_text())),
+    None() =>
       if n.owned { out.add_line(1, format("{place} updates {} in place", n.held)) }
       else {
         out.add_line(1, format("{place} copies {} because it is not owned", n.held));
         let before = out.causes;
-        self.trace_name(&mut out, wanted(func: n.func, name: n.held, slots: []), 2);
+        self.trace_name(&mut out, Wanted(func: n.func, name: n.held, slots: []), 2);
         if out.causes == before {
           out.add_line(2, "no cause was found, so follow the function with qdx ir show");
         }
@@ -424,22 +424,22 @@ fn trace_update(self: tracing, out: &mut traced, n: owner_note@compiler/ir/uniqu
   }
 }
 
-fn trace_updates(self: tracing, out: &mut traced, notes: list[owner_note@compiler/ir/unique]) -> () {
+fn trace_updates(self: Tracing, out: &mut Traced, notes: List[OwnerNote@compiler/ir/unique]) -> () {
   match notes {
-    nil() => (),
-    cons(n, tail) => {
+    Nil() => (),
+    Cons(n, tail) => {
       self.trace_update(&mut out, n);
       self.trace_updates(&mut out, tail);
     }
   }
 }
 
-fn trace_funcs(self: tracing, out: &mut traced, funcs: list[ir_func@compiler/ir/tree]) -> () {
+fn trace_funcs(self: Tracing, out: &mut Traced, funcs: List[IrFunc@compiler/ir/tree]) -> () {
   match funcs {
-    nil() => (),
-    cons(f, tail) => {
+    Nil() => (),
+    Cons(f, tail) => {
       let updates = self.updates.notes_at(f.name);
-      let suffix = if updates == [] { " updates no vec" } else { "" };
+      let suffix = if updates == [] { " updates no Vec" } else { "" };
       out.add_line(0, format("== {}{suffix}", f.name));
       self.trace_updates(&mut out, updates);
       self.trace_funcs(&mut out, tail);
@@ -447,17 +447,17 @@ fn trace_funcs(self: tracing, out: &mut traced, funcs: list[ir_func@compiler/ir/
   }
 }
 
-fn ownership_text(self: ir_program@compiler/ir/tree, name: string) -> string {
+fn ownership_text(self: IrProgram@compiler/ir/tree, name: string) -> string {
   region {
     let split = self.add_owner_variants@compiler/ir/unique();
     let matched = split.program_funcs().filter(|f| f.name.is_named(name));
     let report = split.ownership_of@compiler/ir/unique();
-    let mut updates: map[string, list[owner_note@compiler/ir/unique]] = empty_map();
+    let mut updates: Map[string, List[OwnerNote@compiler/ir/unique]] = empty_map();
     index_updates(report.notes.reverse(), &mut updates);
     let updates = updates;
-    let needs_trace = matched.any(|f| updates.notes_at(f.name).any(|n| n.shared == none() and not n.owned));
+    let needs_trace = matched.any(|f| updates.notes_at(f.name).any(|n| n.shared == None() and not n.owned));
     let trace = split.tracing_of(report, updates, needs_trace);
-    let mut out = traced(seen: empty_map(), causes: 0, lines: empty_vec());
+    let mut out = Traced(seen: empty_map(), causes: 0, lines: empty_vec());
     trace.trace_funcs(&mut out, matched);
     out.lines.to_list().join("")
   }

@@ -1,4 +1,4 @@
-const label_continuations = "@[$%"
+const label_continuations: string = "@[$%"
 
 fn is_named(self: string, wanted: string) -> bool {
   self == wanted or (self.len() > wanted.len() and self.starts_with(wanted)
@@ -10,23 +10,23 @@ test is_named_matches_a_whole_label_or_a_name_with_its_address_and_copies {
     and "drain$loop".is_named("drain") and not "twice_more@sample".is_named("twice")
 }
 
-fn has_matching(self: ir_program@compiler/ir/tree, wanted: string) -> bool {
+fn has_matching(self: IrProgram@compiler/ir/tree, wanted: string) -> bool {
   self.program_funcs().any(|f| f.name.is_named(wanted))
 }
 
-fn matching_funcs(self: ir_program@compiler/ir/tree, wanted: string) -> list[ir_func@compiler/ir/tree] {
+fn matching_funcs(self: IrProgram@compiler/ir/tree, wanted: string) -> List[IrFunc@compiler/ir/tree] {
   self.program_funcs().filter(|f| f.name.is_named(wanted))
 }
 
-fn change_text(self: ir_func@compiler/ir/tree, stage: string, before: map[string, ir_func@compiler/ir/tree]) -> string {
+fn change_text(self: IrFunc@compiler/ir/tree, stage: string, before: Map[string, IrFunc@compiler/ir/tree]) -> string {
   match before.value_of(self.name) {
-    some(old) => if old == self { format("== {stage} {} unchanged\n", self.name) }
+    Some(old) => if old == self { format("== {stage} {} unchanged\n", self.name) }
       else { format("== {stage} {}\n{}", self.name, self.func_text()) },
-    none() => format("== {stage} {}\n{}", self.name, self.func_text())
+    None() => format("== {stage} {}\n{}", self.name, self.func_text())
   }
 }
 
-fn report(stage: string, now: list[ir_func@compiler/ir/tree], before: list[ir_func@compiler/ir/tree]) -> string {
+fn report(stage: string, now: List[IrFunc@compiler/ir/tree], before: List[IrFunc@compiler/ir/tree]) -> string {
   let before_by_name = before.fold(empty_map(), |m, f| m.with_entry(f.name, f));
   let now_names = now.fold(empty_map(), |m, f| m.with_entry(f.name, true));
   now.map(|f| f.change_text(stage, before_by_name)).join("")
@@ -34,20 +34,20 @@ fn report(stage: string, now: list[ir_func@compiler/ir/tree], before: list[ir_fu
       .map(|b| format("== {stage} {} is gone\n", b.name)).join("")
 }
 test report_shows_changed_functions_and_names_unchanged_and_gone_ones {
-  let body_a = term@compiler/ir/tree(steps: [], result: val(v_atom@compiler/ir/tree(a: var("a"))));
-  let body_b = term@compiler/ir/tree(steps: [], result: val(v_atom@compiler/ir/tree(a: var("b"))));
-  let body_b2 = term@compiler/ir/tree(steps: [], result: val(v_atom@compiler/ir/tree(a: var("b2"))));
-  let f = ir_func@compiler/ir/tree(name: "f", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
-  let g = ir_func@compiler/ir/tree(name: "g", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
-  let g2 = ir_func@compiler/ir/tree(name: "g", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b2);
-  let h = ir_func@compiler/ir/tree(name: "h", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let body_a = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let body_b = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b"))));
+  let body_b2 = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b2"))));
+  let f = IrFunc@compiler/ir/tree(name: "f", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let g = IrFunc@compiler/ir/tree(name: "g", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
+  let g2 = IrFunc@compiler/ir/tree(name: "g", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b2);
+  let h = IrFunc@compiler/ir/tree(name: "h", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
   report("inline", [f, g2], [f, g, h]) == "== inline f unchanged\n== inline g\ng() {\n  b2\n}\n== inline h is gone\n"
 }
 
-fn explore(self: list[ir_pass@compiler/ir], program: ir_program@compiler/ir/tree, before: list[ir_func@compiler/ir/tree], wanted: string) -> i64 {
+fn explore(self: List[IrPass@compiler/ir], program: IrProgram@compiler/ir/tree, before: List[IrFunc@compiler/ir/tree], wanted: string) -> i64 {
   match self {
-    nil() => 0,
-    cons(head, tail) => {
+    Nil() => 0,
+    Cons(head, tail) => {
       let next = region { (head.run)(program) };
       let now = next.matching_funcs(wanted);
       print_part("{}", report(head.name, now, before));
@@ -56,9 +56,9 @@ fn explore(self: list[ir_pass@compiler/ir], program: ir_program@compiler/ir/tree
   }
 }
 
-fn before_pass(self: ir_program@compiler/ir/tree, steps: list[ir_pass@compiler/ir], name: string) -> ir_program@compiler/ir/tree {
+fn before_pass(self: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir], name: string) -> IrProgram@compiler/ir/tree {
   match steps {
-    nil() => self,
-    cons(head, tail) => if head.name == name { self } else { region { (head.run)(self) }.before_pass(tail, name) }
+    Nil() => self,
+    Cons(head, tail) => if head.name == name { self } else { region { (head.run)(self) }.before_pass(tail, name) }
   }
 }
