@@ -5,7 +5,7 @@ const compiler_pin = "compiler "
 const compiler_directory = "compiler"
 
 fn compiler_source(self: string) -> option[string] {
-  self.lines().first_where(|line| line.starts_at(compiler_pin, 0)).mapped(|line| {
+  self.lines().first_where(|line| line.starts_with(compiler_pin)).map(|line| {
     let rest = line.slice(compiler_pin.len(), line.len());
     rest.slice(0, rest.index_of(" ", 0).unwrap_or(rest.len()))
   })
@@ -16,9 +16,9 @@ test compiler_source_reads_the_source_of_the_compiler_pin {
 }
 
 fn checkout_of(source: string, repository: string) -> string {
-  let absolute = if source.starts_at("/", 0) { source } else { repository ++ source };
+  let absolute = if source.starts_with("/") { source } else { format("{repository}{source}") };
   if absolute.ends_with(compiler_directory) { absolute.slice(0, absolute.len() - compiler_directory.len()) }
-  else { absolute ++ "/../" }
+  else { format("{absolute}/../") }
 }
 test checkout_of_is_the_directory_holding_the_compiler_library {
   checkout_of("../qdx/compiler", "/home/u/qdx-ir/") == "/home/u/qdx-ir/../qdx/"
@@ -39,12 +39,12 @@ fn checkout_root() -> string {
     err(_) => panic("qdx ir cannot find its own path, so it cannot find the qdx checkout its compiler comes from")
   };
   let repository = repository_of(executable);
-  let lock = match read_text@std/os(repository ++ lock_file) {
+  let lock = match read_text@std/os(format("{repository}{lock_file}")) {
     ok(text) => text,
-    err(_) => panic("qdx ir cannot read {}{}, so build it with qdx inside its repository", repository, lock_file)
+    err(_) => panic("qdx ir cannot read {repository}{lock_file}, so build it with qdx inside its repository")
   };
   match lock.compiler_source() {
     some(source) => checkout_of(source, repository),
-    none() => panic("{}{} pins no compiler, so run qdx add compiler with the path of a qdx checkout's compiler directory", repository, lock_file)
+    none() => panic("{repository}{lock_file} pins no compiler, so run qdx add compiler with the path of a qdx checkout's compiler directory")
   }
 }

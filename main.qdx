@@ -17,13 +17,13 @@ union ir_command {
 }
 
 fn lowered_program(program: string) -> ir_program@compiler/ir/tree using (bundled_root@compiler/workspace, io) {
-  let stage = check_and_hash@compiler/check(program.trimmed_program@compiler/workspace(), "main",
-    host_target@compiler/codegen/target().os());
-  region { stage.checked.lowered@compiler/ir/lower(stage.hashes) }
+  let stage = check_and_hash@compiler/check(program.trim_program@compiler/workspace(), "main",
+    host_target@compiler/target().os());
+  region { stage.checked.lower@compiler/ir/lower(stage.hashes) }
 }
 
 fn unknown_function(program: string, function: string, stage: string) -> i64 {
-  print_error("no function named '{}' is in {} {}, so check its name", function, program, stage);
+  print_error("no function named '{function}' is in {program} {stage}, so check its name");
   1
 }
 
@@ -42,14 +42,14 @@ fn show_command(program: string, function: string) -> i64 {
     let first = lowered.matching(function);
     if first == [] { unknown_function(program, function, "after lowering") }
     else {
-      print_part("{}", first.mapped(|f| "== lowered " ++ f.name ++ "\n" ++ f.text).joined(""));
-      passes@compiler/ir().explored(lowered, first, function)
+      print_part("{}", first.map(|f| format("== lowered {}\n{}", f.name, f.text)).join(""));
+      passes@compiler/ir().explore(lowered, first, function)
     }
   }
 }
 
 fn main() -> i64 {
-  match parsed_command@std/cli[ir_command]("qdx ir") {
+  match parse_command@std/cli[ir_command]("qdx ir") {
     show(program, function) => show_command(program, function),
     unique(program, function) => unique_command(program, function)
   }

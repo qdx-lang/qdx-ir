@@ -8,75 +8,112 @@ test without_prefix_drops_the_part_before_the_first_underscore {
   "arith_sub".without_prefix() == "sub" and "m_vec_pushed".without_prefix() == "vec_pushed" and "plain".without_prefix() == "plain"
 }
 
+fn builtin_name(self: machine_op@compiler/check/builtins) -> string {
+  match self {
+    m_vec(op) => format("vec_{}", op.case_name().without_prefix()),
+    m_raw(op) => format("raw_{}", op.case_name().without_prefix()),
+    m_simd(op) => match op {
+      so_float(fop, _) => format("simd_float_{}", fop.case_name().without_prefix()),
+      so_splat(..) | so_load_le(..) | so_to_bytes() | so_lane(..) | so_bitcast()
+        | so_add(..) | so_sub(..) | so_mul(..) | so_and() | so_or() | so_xor() | so_andn() | so_not()
+        | so_shl(..) | so_shr(..) | so_shr_zero(..) | so_ror(..) | so_cmpeq(..) | so_cmpgt(..)
+        | so_movemask() | so_eq() | so_ne() | so_shuffle_bytes()
+        | so_unpack_lo32() | so_unpack_hi32() | so_unpack_lo64() | so_unpack_hi64()
+        | so_permute_lo128() | so_permute_hi128() => format("simd_{}", op.case_name().without_prefix())
+    },
+    m_float(op) => match op {
+      fo_unstopped(uop, _) => format("float_unstopped_{}", uop.case_name().without_prefix()),
+      fo_rounded(to, _) => format("float_{}", to.case_name().without_prefix()),
+      fo_constant(..) | fo_add(..) | fo_sub(..) | fo_mul(..) | fo_div(..) | fo_neg(..)
+        | fo_compare(..) | fo_from_int(..) | fo_to_int(..) | fo_resized(..)
+        | fo_sqrt(..) | fo_abs(..) | fo_min(..) | fo_max(..) | fo_mul_add(..)
+        | fo_to_bits(..) | fo_from_bits(..) | fo_from_words() | fo_word(..) => format("float_{}", op.case_name().without_prefix())
+    },
+    m_halt() | m_stop() | m_len() | m_heap_offset() | m_page_offset() | m_extern(..) | m_heap_size() | m_byte() | m_no_pointer()
+      | m_byte_at() | m_byte_at_unchecked() | m_slice() | m_expect() | m_rotate_right(..) | m_rotate_left(..)
+      | m_load_le(..) | m_swap_bytes(..) | m_mul_high(..) | m_leading_zeros(..) | m_overflows(..) | m_compared_int(..)
+      | m_compared_bytes() | m_function_hash() | m_fn_case_index() | m_case_number(..) | m_function_count(..)
+      | m_function_at(..) | m_function_hash_at(..) | m_closure(..) | m_fn_case_of(..) | m_opaque(..) =>
+      self.case_name().without_prefix()
+  }
+}
+test builtin_name_unpacks_nested_machine_ops {
+  m_vec@compiler/check/builtins(op: vo_pushed@compiler/check/builtins(elem: t_i64@compiler/source())).builtin_name() == "vec_pushed"
+    and m_raw@compiler/check/builtins(op: ro_alloc@compiler/check/builtins()).builtin_name() == "raw_alloc"
+    and m_float@compiler/check/builtins(op: fo_add@compiler/check/builtins(kind: fk_f64@compiler/source())).builtin_name() == "float_add"
+    and m_len@compiler/check/builtins().builtin_name() == "len"
+}
+
 fn atom_text(self: atom@compiler/ir/tree) -> string {
   match self.kind {
     a_var(name) => name,
     a_int(value) => value.to_text(),
     a_bool(value) => if value { "true" } else { "false" },
     a_bytes(text) => text.show(),
-    a_fn(name) => "&" ++ name
+    a_fn(name) => format("&{name}")
   }
 }
 
-fn atoms_text(self: list[atom@compiler/ir/tree]) -> string { self.mapped(|a| a.atom_text()).joined(", ") }
+fn atoms_text(self: list[atom@compiler/ir/tree]) -> string { self.map(|a| a.atom_text()).join(", ") }
 
 fn block_text(self: term@compiler/ir/tree, indent: string) -> string {
-  "{\n" ++ self.term_text(indent ++ indent_step) ++ indent ++ "}"
+  format("{{\n{}{indent}}}", self.term_text(format("{indent}{indent_step}")))
 }
 
 fn case_text(self: ir_case@compiler/ir/tree) -> string {
-  "#" ++ self.case_index.to_text() ++ "(" ++ self.binders.joined(", ") ++ ")"
+  format("#{}({})", self.case_index, self.binders.join(", "))
 }
 
 fn arm_text(self: ir_arm@compiler/ir/tree, indent: string) -> string {
-  indent ++ indent_step ++ self.cases.mapped(|c| c.case_text()).joined(" | ") ++ " => "
-    ++ self.body.block_text(indent ++ indent_step) ++ "\n"
+  let inner = format("{indent}{indent_step}");
+  format("{inner}{} => {}\n", self.cases.map(|c| c.case_text()).join(" | "), self.body.block_text(inner))
 }
 
 fn placed_text(self: list[placed_atom@compiler/ir/tree]) -> string {
-  self.mapped(|p| p.slot.to_text() ++ ": " ++ p.value.atom_text()).joined(", ")
+  self.map(|p| format("{}: {}", p.slot, p.value.atom_text())).join(", ")
 }
 
 fn value_text(self: value@compiler/ir/tree, indent: string) -> string {
   match self.kind {
     v_atom(a) => a.atom_text(),
-    v_neg(_, operand) => "-" ++ operand.atom_text(),
-    v_not(operand) => "not " ++ operand.atom_text(),
-    v_binary(op, _, _, left, right) => left.atom_text() ++ " " ++ op.case_name().without_prefix() ++ " " ++ right.atom_text(),
-    v_cast(_, to, operand) => operand.atom_text() ++ " as " ++ to.case_name().without_prefix(),
-    v_short(op, left, right) => left.atom_text() ++ " " ++ op.case_name().without_prefix() ++ " " ++ right.block_text(indent),
-    v_compare(op, _, left, right) => left.atom_text() ++ " " ++ op.case_name().without_prefix() ++ " " ++ right.atom_text(),
+    v_neg(_, operand) => format("-{}", operand.atom_text()),
+    v_not(operand) => format("not {}", operand.atom_text()),
+    v_binary(op, _, _, left, right) => format("{} {} {}", left.atom_text(), op.case_name().without_prefix(), right.atom_text()),
+    v_cast(_, to, operand) => format("{} as {}", operand.atom_text(), to.case_name().without_prefix()),
+    v_short(op, left, right) => format("{} {} {}", left.atom_text(), op.case_name().without_prefix(), right.block_text(indent)),
+    v_compare(op, _, left, right) => format("{} {} {}", left.atom_text(), op.case_name().without_prefix(), right.atom_text()),
     v_if(cond, then_term, else_term) =>
-      "if " ++ cond.atom_text() ++ " " ++ then_term.block_text(indent) ++ " else " ++ else_term.block_text(indent),
-    v_call(name, type_args, args) => name.instance_label@compiler/source(type_args) ++ "(" ++ args.atoms_text() ++ ")",
-    v_call_indirect(callee, args, _) => "call " ++ callee.atom_text() ++ "(" ++ args.atoms_text() ++ ")",
-    v_builtin(which, args) => which.case_name().without_prefix() ++ "(" ++ args.atoms_text() ++ ")",
-    v_world(op, name, _, _, args) => "world " ++ op.case_name().without_prefix() ++ " " ++ name ++ "(" ++ args.atoms_text() ++ ")",
-    v_make(form, case_index, fields) =>
-      "make" ++ (if form.is_case() { " #" ++ case_index.to_text() } else { "" }) ++ "(" ++ fields.placed_text() ++ ")",
+      format("if {} {} else {}", cond.atom_text(), then_term.block_text(indent), else_term.block_text(indent)),
+    v_call(name, type_args, args) => format("{}({})", name.instance_label@compiler/source(type_args), args.atoms_text()),
+    v_call_indirect(callee, args, _) => format("call {}({})", callee.atom_text(), args.atoms_text()),
+    v_builtin(which, args) => format("{}({})", which.builtin_name(), args.atoms_text()),
+    v_make(form, case_index, fields) => {
+      let tag = if form.is_case() { format(" #{case_index}") } else { "" };
+      format("make{tag}({})", fields.placed_text())
+    },
     v_block(body) => body.block_text(indent),
-    v_get(target, index, _) => target.atom_text() ++ "." ++ index.to_text(),
-    v_region(body, _, _) => "region " ++ body.block_text(indent),
+    v_get(target, index, _) => format("{}.{index}", target.atom_text()),
+    v_region(body, _, _) => format("region {}", body.block_text(indent)),
     v_switch(scrutinee, arms) =>
-      "match " ++ scrutinee.atom_text() ++ " {\n" ++ arms.mapped(|arm| arm.arm_text(indent)).joined("") ++ indent ++ "}"
+      format("match {} {{\n{}{indent}}}", scrutinee.atom_text(), arms.map(|arm| arm.arm_text(indent)).join(""))
   }
 }
 
 fn step_text(self: step@compiler/ir/tree, indent: string) -> string {
   match self {
-    st_let(name, _, bound) => "let " ++ name ++ " = " ++ bound.value_text(indent),
+    st_let(name, _, bound) => format("let {name} = {}", bound.value_text(indent)),
     st_run(bound) => bound.value_text(indent),
-    st_fields(names, bound) => "let (" ++ names.joined(", ") ++ ") = " ++ bound.value_text(indent)
+    st_fields(names, _, bound) => format("let ({}) = {}", names.join(", "), bound.value_text(indent))
   }
 }
 
 fn term_text(self: term@compiler/ir/tree, indent: string) -> string {
-  self.steps.mapped(|s| indent ++ s.step_text(indent) ++ "\n").joined("")
-    ++ indent ++ self.result.value_text(indent) ++ "\n"
+  self.steps.map(|s| format("{indent}{}\n", s.step_text(indent))).join("")
+    ++ format("{indent}{}\n", self.result.value_text(indent))
 }
 
 fn func_text(self: ir_func@compiler/ir/tree) -> string {
-  self.name ++ "(" ++ self.params.joined(", ") ++ ") " ++ self.body.block_text("") ++ "\n"
+  format("{}({}) {}\n", self.name, self.params.join(", "), self.body.block_text(""))
 }
 
 fn here() -> pos@compiler/source { pos@compiler/source(file: "t.qdx", line: 1, col: 1) }

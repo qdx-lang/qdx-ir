@@ -19,7 +19,7 @@ qdx update compiler
 qdx build . -o build/qdx-ir
 ```
 
-It finds that checkout from its own place, through the `compiler` line of the `qdx.lock` beside its `build/`, and reads `core` and `std` from there, so it runs from any directory and always pairs its compiler library with that library's own `core` and `std`.
+It finds that checkout from its own place, through the `compiler` line of the `qdx.lock` beside its `build/`, and reads `std` from there, so it runs from any directory and always pairs its compiler library with that library's own `std`.
 
 ## Usage
 
