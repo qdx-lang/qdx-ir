@@ -17,9 +17,11 @@ union ir_command {
 }
 
 fn lowered_program(program: string) -> ir_program@compiler/ir/tree using (bundled_root@compiler/workspace, io) {
-  let stage = check_and_hash@compiler/check(program.trim_program@compiler/workspace(), "main",
-    host_target@compiler/target().os());
-  region { stage.checked.lower@compiler/ir/lower(stage.hashes) }
+  region {
+    let stage = check_and_hash@compiler/check(program.trim_program@compiler/workspace(), "main",
+      host_target@compiler/target().os());
+    stage.checked.lower@compiler/ir/lower(stage.hashes)
+  }
 }
 
 fn unknown_function(program: string, function: string, stage: string) -> i64 {
@@ -30,7 +32,7 @@ fn unknown_function(program: string, function: string, stage: string) -> i64 {
 fn unique_command(program: string, function: string) -> i64 {
   with bundled_root@compiler/workspace = checkout_root() {
     let reached = lowered_program(program).before_pass(passes@compiler/ir(), "unique");
-    if reached.matching(function) == [] {
+    if not reached.has_matching(function) {
       unknown_function(program, function, "when unique runs, as the passes before it may have inlined it")
     } else { print_part("{}", reached.ownership_text(function)); 0 }
   }
@@ -39,10 +41,10 @@ fn unique_command(program: string, function: string) -> i64 {
 fn show_command(program: string, function: string) -> i64 {
   with bundled_root@compiler/workspace = checkout_root() {
     let lowered = lowered_program(program);
-    let first = lowered.matching(function);
+    let first = lowered.matching_funcs(function);
     if first == [] { unknown_function(program, function, "after lowering") }
     else {
-      print_part("{}", first.map(|f| format("== lowered {}\n{}", f.name, f.text)).join(""));
+      print_part("{}", first.map(|f| format("== lowered {}\n{}", f.name, f.func_text())).join(""));
       passes@compiler/ir().explore(lowered, first, function)
     }
   }

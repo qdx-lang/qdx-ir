@@ -41,32 +41,47 @@ fn add_note(self: &mut map[string, list[owner_note@compiler/ir/unique]], key: st
   self = self.with_entry(key, cons(head: note, tail: self.notes_at(key)));
 }
 
-fn index_notes(notes: list[owner_note@compiler/ir/unique],
-  passed: &mut map[string, list[owner_note@compiler/ir/unique]],
-  held: &mut map[string, list[owner_note@compiler/ir/unique]],
+fn index_updates(notes: list[owner_note@compiler/ir/unique],
   updates: &mut map[string, list[owner_note@compiler/ir/unique]]) -> () {
+  match notes {
+    nil() => (),
+    cons(n, tail) => {
+      match n.used {
+        updated() => updates.add_note(n.func, n),
+        passed_to(..) | field_read(_) | put_in_record() => ()
+      };
+      index_updates(tail, &mut updates);
+    }
+  }
+}
+
+fn index_trace_notes(notes: list[owner_note@compiler/ir/unique],
+  passed: &mut map[string, list[owner_note@compiler/ir/unique]],
+  held: &mut map[string, list[owner_note@compiler/ir/unique]]) -> () {
   match notes {
     nil() => (),
     cons(n, tail) => {
       held.add_note(held_key(n.func, n.held), n);
       match n.used {
         passed_to(callee, index) => passed.add_note(passed_key(callee, index), n),
-        updated() => updates.add_note(n.func, n),
-        field_read(_) | put_in_record() => ()
+        updated() | field_read(_) | put_in_record() => ()
       };
-      index_notes(tail, &mut passed, &mut held, &mut updates);
+      index_trace_notes(tail, &mut passed, &mut held);
     }
   }
 }
 
-fn tracing_of(self: ir_program@compiler/ir/tree) -> tracing {
-  let report = self.ownership_of@compiler/ir/unique();
-  let funcs = self.program_funcs().fold(empty_map(), |m, f| m.with_entry(f.name, f));
-  let mut passed: map[string, list[owner_note@compiler/ir/unique]] = empty_map();
-  let mut held: map[string, list[owner_note@compiler/ir/unique]] = empty_map();
-  let mut updates: map[string, list[owner_note@compiler/ir/unique]] = empty_map();
-  index_notes(report.notes.reverse(), &mut passed, &mut held, &mut updates);
-  tracing(report: report, funcs: funcs, passed: passed, held: held, updates: updates)
+fn tracing_of(self: ir_program@compiler/ir/tree, report: ownership@compiler/ir/unique,
+  updates: map[string, list[owner_note@compiler/ir/unique]], full: bool) -> tracing {
+  if not full {
+    tracing(report: report, funcs: empty_map(), passed: empty_map(), held: empty_map(), updates: updates)
+  } else {
+    let funcs = self.program_funcs().fold(empty_map(), |m, f| m.with_entry(f.name, f));
+    let mut passed: map[string, list[owner_note@compiler/ir/unique]] = empty_map();
+    let mut held: map[string, list[owner_note@compiler/ir/unique]] = empty_map();
+    index_trace_notes(report.notes.reverse(), &mut passed, &mut held);
+    tracing(report: report, funcs: funcs, passed: passed, held: held, updates: updates)
+  }
 }
 
 fn flag_at(self: list[bool], index: i64) -> bool {
@@ -433,9 +448,17 @@ fn trace_funcs(self: tracing, out: &mut traced, funcs: list[ir_func@compiler/ir/
 }
 
 fn ownership_text(self: ir_program@compiler/ir/tree, name: string) -> string {
-  let split = self.add_owner_variants@compiler/ir/unique();
-  let trace = split.tracing_of();
-  let mut out = traced(seen: empty_map(), causes: 0, lines: empty_vec());
-  trace.trace_funcs(&mut out, split.program_funcs().filter(|f| f.name.is_named(name)));
-  out.lines.to_list().join("")
+  region {
+    let split = self.add_owner_variants@compiler/ir/unique();
+    let matched = split.program_funcs().filter(|f| f.name.is_named(name));
+    let report = split.ownership_of@compiler/ir/unique();
+    let mut updates: map[string, list[owner_note@compiler/ir/unique]] = empty_map();
+    index_updates(report.notes.reverse(), &mut updates);
+    let updates = updates;
+    let needs_trace = matched.any(|f| updates.notes_at(f.name).any(|n| n.shared == none() and not n.owned));
+    let trace = split.tracing_of(report, updates, needs_trace);
+    let mut out = traced(seen: empty_map(), causes: 0, lines: empty_vec());
+    trace.trace_funcs(&mut out, matched);
+    out.lines.to_list().join("")
+  }
 }
