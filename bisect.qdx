@@ -273,8 +273,14 @@ fn collect_active_states(lowered: IrProgram@compiler/ir/tree, steps: List[IrPass
     empty_vec().push(ActiveState(pass_number: 0, pass_name: "lowered", program: lowered)))
 }
 
+union CheckedFile {
+  NotChecked(),
+  MissingFile(),
+  PresentFile(size: i64, hash: bytes)
+}
+
 union RunOutcome {
-  Finished(status: ExitStatus@std/os/exec, stdout: bytes, stderr: bytes),
+  Finished(status: ExitStatus@std/os/exec, stdout: bytes, stderr: bytes, file: CheckedFile),
   Hung(timeout_ms: i64)
 }
 
@@ -293,7 +299,7 @@ test status_text_names_exit_codes_and_signals {
 
 fn outcome_status_text(self: RunOutcome) -> string {
   match self {
-    Finished(status, _, _) => status.status_text(),
+    Finished(status, _, _, _) => status.status_text(),
     Hung(ms) => format("timed out after {ms} ms")
   }
 }
@@ -340,13 +346,30 @@ fn stream_diff_line(label: string, good: bytes, bad: bytes) -> string {
   }
 }
 
-fn describe_difference(good: RunOutcome, bad: RunOutcome) -> string {
+fn checked_file_text(self: CheckedFile) -> string {
+  match self {
+    NotChecked() => "",
+    MissingFile() => "missing",
+    PresentFile(size, hash) => format("{size} bytes ({})", hash.slice(0, 8).hex_of())
+  }
+}
+
+fn file_diff_line(path: Option[string], good: CheckedFile, bad: CheckedFile) -> string {
+  if good == bad { "" }
+  else {
+    let label = match path { Some(p) => format("file {p}"), None() => "file" };
+    format("  {label}: {} -> {}\n", good.checked_file_text(), bad.checked_file_text())
+  }
+}
+
+fn describe_difference(good: RunOutcome, bad: RunOutcome, check_file: Option[string]) -> string {
   match good {
-    Finished(gs, go, ge) => match bad {
-      Finished(bs, bo, be) => {
+    Finished(gs, go, ge, gf) => match bad {
+      Finished(bs, bo, be, bf) => {
         let status_part = if gs == bs { "" }
           else { format("  status: {} -> {}\n", gs.status_text(), bs.status_text()) };
-        format("{status_part}{}{}", stream_diff_line("stdout", go, bo), stream_diff_line("stderr", ge, be))
+        format("{status_part}{}{}{}", stream_diff_line("stdout", go, bo), stream_diff_line("stderr", ge, be),
+          file_diff_line(check_file, gf, bf))
       },
       Hung(_) => format("  status: {} -> {}\n", gs.status_text(), bad.outcome_status_text())
     },
@@ -354,14 +377,34 @@ fn describe_difference(good: RunOutcome, bad: RunOutcome) -> string {
   }
 }
 test describe_difference_shows_status_and_first_differing_line {
-  let ok_out = Finished(status: Exited@std/os/exec(code: 0), stdout: "a\nvec[0, 1, 2]\n", stderr: "");
-  let bad_out = Finished(status: Exited@std/os/exec(code: 0), stdout: "a\nvec[0, 1, 9]\n", stderr: "boom\n");
-  describe_difference(ok_out, bad_out)
+  let ok_out = Finished(status: Exited@std/os/exec(code: 0), stdout: "a\nvec[0, 1, 2]\n", stderr: "", file: NotChecked());
+  let bad_out = Finished(status: Exited@std/os/exec(code: 0), stdout: "a\nvec[0, 1, 9]\n", stderr: "boom\n", file: NotChecked());
+  let f1 = Finished(status: Exited@std/os/exec(code: 0), stdout: "", stderr: "",
+    file: PresentFile(size: 4, hash: "abcd".blake3@std/crypto/blake3()));
+  let f2 = Finished(status: Exited@std/os/exec(code: 0), stdout: "", stderr: "", file: MissingFile());
+  describe_difference(ok_out, bad_out, None())
     == "  stdout: line 2: \"vec[0, 1, 2]\" -> \"vec[0, 1, 9]\"\n  stderr: line 1: <eof> -> \"boom\"\n"
+    and describe_difference(f1, f2, Some(value: "/tmp/out")).starts_with("  file /tmp/out: 4 bytes (")
+    and describe_difference(f1, f2, Some(value: "/tmp/out")).ends_with(") -> missing\n")
+}
+
+fn read_checked_file(check_file: Option[string]) -> CheckedFile using (io) {
+  match check_file {
+    None() => NotChecked(),
+    Some(path) => match read_file@std/os(path) {
+      Ok(data) => PresentFile(size: data.len(), hash: data.blake3@std/crypto/blake3()),
+      Err(_) => MissingFile()
+    }
+  }
 }
 
 fn run_ir_program(ir: IrProgram@compiler/ir/tree, package: Option[Package@compiler/binary/package],
-  icon: List[IconImage@compiler/binary/pe], arguments: List[string], timeout_ms: Option[i64]) -> TimedRun using (io) {
+  icon: List[IconImage@compiler/binary/pe], arguments: List[string], timeout_ms: Option[i64],
+  check_file: Option[string]) -> TimedRun using (io) {
+  match check_file {
+    Some(path) => { remove_tree@std/os(path); () },
+    None() => ()
+  };
   let target = host_target@compiler/target();
   let exe = region {
     let image = ir.emit_program@compiler/link(target, false, false, false, None());
@@ -400,7 +443,8 @@ fn run_ir_program(ir: IrProgram@compiler/ir/tree, package: Option[Package@compil
     Ok(Completed(status)) => {
       let stdout = read_file@std/os(out_path).unwrap_or("");
       let stderr = read_file@std/os(err_path).unwrap_or("");
-      Finished(status: status, stdout: stdout, stderr: stderr)
+      let file = read_checked_file(check_file);
+      Finished(status: status, stdout: stdout, stderr: stderr, file: file)
     },
     Ok(TimedOut()) => {
       child.kill();
@@ -433,13 +477,13 @@ record PassBisect { index: i64, runs: i64, bad: RunOutcome }
 fn bisect_passes_loop(lo: i64, hi: i64, runs: i64, bad: RunOutcome,
   good: RunOutcome, states: Vec[ActiveState],
   package: Option[Package@compiler/binary/package], icon: List[IconImage@compiler/binary/pe],
-  arguments: List[string], timeout_ms: Option[i64]) -> PassBisect using (io) {
+  arguments: List[string], timeout_ms: Option[i64], check_file: Option[string]) -> PassBisect using (io) {
   if hi - lo <= 1 { PassBisect(index: lo, runs: runs, bad: bad) }
   else {
     let mid = lo + (hi - lo) / 2;
-    let out = run_ir_program(states.at(mid).program, package, icon, arguments, timeout_ms).outcome;
-    if out == good { bisect_passes_loop(mid, hi, runs + 1, bad, good, states, package, icon, arguments, timeout_ms) }
-    else { bisect_passes_loop(lo, mid, runs + 1, out, good, states, package, icon, arguments, timeout_ms) }
+    let out = run_ir_program(states.at(mid).program, package, icon, arguments, timeout_ms, check_file).outcome;
+    if out == good { bisect_passes_loop(mid, hi, runs + 1, bad, good, states, package, icon, arguments, timeout_ms, check_file) }
+    else { bisect_passes_loop(lo, mid, runs + 1, out, good, states, package, icon, arguments, timeout_ms, check_file) }
   }
 }
 
@@ -469,7 +513,8 @@ fn group_label(group: List[string]) -> string {
   if group.len() == 1 { group.join("") } else { format("[{}]", group.join(", ")) }
 }
 
-fn bisect_command(program: string, test_name: Option[string], timeout: Option[i64], arguments: List[string]) -> i64 using (io) {
+fn bisect_command(program: string, test_name: Option[string], timeout: Option[i64],
+  check_file: Option[string], arguments: List[string]) -> i64 using (io) {
   with bundled_root@compiler/workspace = checkout_root() {
     let trimmed = program.trim_program@compiler/workspace();
     let target_os = host_target@compiler/target().os();
@@ -488,18 +533,18 @@ fn bisect_command(program: string, test_name: Option[string], timeout: Option[i6
     let last = states.len() - 1;
     let package = stage.checked.package;
     let icon = stage.checked.icon;
-    let first_run = run_ir_program(states.at(0).program, package, icon, run_args, timeout);
+    let first_run = run_ir_program(states.at(0).program, package, icon, run_args, timeout, check_file);
     let good = first_run.outcome;
     let effective_timeout = match timeout {
       Some(ms) => Some(value: ms),
       None() => Some(value: auto_timeout_ms(first_run.elapsed_ms))
     };
-    let final = run_ir_program(states.at(last).program, package, icon, run_args, effective_timeout).outcome;
+    let final = run_ir_program(states.at(last).program, package, icon, run_args, effective_timeout, check_file).outcome;
     if good == final {
       print("no difference between lowered and optimised ({})", good.outcome_status_text());
       0
     } else {
-      let found_pass = bisect_passes_loop(0, last, 2, final, good, states, package, icon, run_args, effective_timeout);
+      let found_pass = bisect_passes_loop(0, last, 2, final, good, states, package, icon, run_args, effective_timeout, check_file);
       let before_state = states.at(found_pass.index);
       let after_state = states.at(found_pass.index + 1);
       let before = before_state.program;
@@ -507,7 +552,7 @@ fn bisect_command(program: string, test_name: Option[string], timeout: Option[i6
       let pass_name = after_state.pass_name;
       print("first failing pass: {pass_name} (pass {} of {total_passes}, {last} active, found in {} runs)",
         after_state.pass_number, found_pass.runs);
-      print_part("{}", describe_difference(good, found_pass.bad));
+      print_part("{}", describe_difference(good, found_pass.bad, check_file));
       let changes = function_changes(before.program_funcs(), after.program_funcs());
       let groups = build_groups(before.program_funcs(), after.program_funcs(), changes);
       if groups.len() == 0 {
@@ -515,11 +560,11 @@ fn bisect_command(program: string, test_name: Option[string], timeout: Option[i6
       } else {
         let found_group = bisect_index(0, groups.len(), |count| {
           let mixed = mix_program(before, after, changes, take_group_prefix(groups, count, []));
-          run_ir_program(mixed, package, icon, run_args, effective_timeout).outcome == good
+          run_ir_program(mixed, package, icon, run_args, effective_timeout, check_file).outcome == good
         });
         let culprit = groups.at(found_group.index);
         let solo_mixed = mix_program(before, after, changes, add_group(culprit, empty_map()));
-        let solo_fails = run_ir_program(solo_mixed, package, icon, run_args, effective_timeout).outcome != good;
+        let solo_fails = run_ir_program(solo_mixed, package, icon, run_args, effective_timeout, check_file).outcome != good;
         if solo_fails {
           print("first failing {}: {} ({} groups, found in {} runs, reproduces on its own)",
             if culprit.len() == 1 { "function" } else { "group" },
@@ -528,11 +573,11 @@ fn bisect_command(program: string, test_name: Option[string], timeout: Option[i6
         } else if found_group.index > 0 {
           let partner_found = bisect_index(0, found_group.index, |count| {
             let mixed = mix_program(before, after, changes, take_group_prefix(groups, count, culprit));
-            run_ir_program(mixed, package, icon, run_args, effective_timeout).outcome == good
+            run_ir_program(mixed, package, icon, run_args, effective_timeout, check_file).outcome == good
           });
           let partner = groups.at(partner_found.index);
           let pair_mixed = mix_program(before, after, changes, add_group(partner, add_group(culprit, empty_map())));
-          let pair_fails = run_ir_program(pair_mixed, package, icon, run_args, effective_timeout).outcome != good;
+          let pair_fails = run_ir_program(pair_mixed, package, icon, run_args, effective_timeout, check_file).outcome != good;
           let detail = if pair_fails { "pair reproduces on its own" } else { "interacts with earlier functions too" };
           print("first failing interaction: {} + {} ({} groups, found in {} runs, {detail})",
             group_label(partner), group_label(culprit), groups.len(), found_group.runs + partner_found.runs + 2);

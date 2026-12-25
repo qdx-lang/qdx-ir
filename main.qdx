@@ -22,6 +22,8 @@ union IrCommand {
     test_name: Option[string],
     #[help = "Stop a run after this many milliseconds. [default: auto]"]
     timeout: Option[i64],
+    #[help = "Also compare the bytes of this file after each run."]
+    check_file: Option[string],
     #[after_dash, help = "Arguments passed to the program."]
     arguments: List[string]
   )
@@ -65,6 +67,6 @@ fn main() -> i64 {
   match parse_command@std/cli[IrCommand]("qdx ir") {
     Show(program, function) => show_command(program, function),
     Unique(program, function) => unique_command(program, function),
-    Bisect(program, test_name, timeout, arguments) => bisect_command(program, test_name, timeout, arguments)
+    Bisect(program, test_name, timeout, check_file, arguments) => bisect_command(program, test_name, timeout, check_file, arguments)
   }
 }
