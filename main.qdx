@@ -13,6 +13,13 @@ union IrCommand {
     program: string,
     #[positional, help = "The function to explain, by name, as twice, or by label, as twice@sample."]
     function: string
+  ),
+  #[about = "Find the first optimiser pass and function whose output differs from lowered IR."]
+  Bisect(
+    #[positional, help = "A directory or one .qdx file, named from the workspace."]
+    program: string,
+    #[after_dash, help = "Arguments passed to the program."]
+    arguments: List[string]
   )
 }
 
@@ -53,6 +60,7 @@ fn show_command(program: string, function: string) -> i64 {
 fn main() -> i64 {
   match parse_command@std/cli[IrCommand]("qdx ir") {
     Show(program, function) => show_command(program, function),
-    Unique(program, function) => unique_command(program, function)
+    Unique(program, function) => unique_command(program, function),
+    Bisect(program, arguments) => bisect_command(program, arguments)
   }
 }

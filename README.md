@@ -45,3 +45,11 @@ qdx ir unique <program> <function>
 ```
 
 Lists each `Vec` update in the function as the `unique` pass sees it, and says whether it updates in place or copies. For one that copies, it follows the `Vec` back through records, calls and callers, and prints only the paths that end at a cause, on a line starting with `CAUSE`. A cause is a place where something else still reads the `Vec`, or where `unique` stops following it. The function is named as for `show`, after the passes before `unique`, so one that inlining removed is not found.
+
+### Find a pass that changes a program's output
+
+```sh
+qdx ir bisect <program> [-- <arguments>...]
+```
+
+Compiles and runs the lowered IR and the fully optimised IR from memory with the same arguments, comparing exit status, standard output and standard error. When both match, it exits with 0. When they differ, it binary-searches the pass list once each pass has been computed, then binary-searches the functions changed by that pass (when function signatures stayed the same), checks whether the culprit function reproduces the difference on its own, prints its IR before and after the pass, and exits with 1.

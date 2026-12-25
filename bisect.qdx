@@ -1,0 +1,260 @@
+record BisectResult { index: i64, runs: i64 }
+
+fn bisect_index_loop(lo: i64, hi: i64, runs: i64, is_good: fn(i64) -> bool) -> BisectResult {
+  if hi - lo <= 1 { BisectResult(index: lo, runs: runs) }
+  else {
+    let mid = lo + (hi - lo) / 2;
+    if is_good(mid) { bisect_index_loop(mid, hi, runs + 1, is_good) }
+    else { bisect_index_loop(lo, mid, runs + 1, is_good) }
+  }
+}
+
+fn bisect_index(lo: i64, hi: i64, is_good: fn(i64) -> bool) -> BisectResult {
+  bisect_index_loop(lo, hi, 0, is_good)
+}
+test bisect_index_finds_the_first_failing_boundary_in_log_steps {
+  bisect_index(0, 16, |i| i < 1) == BisectResult(index: 0, runs: 4)
+    and bisect_index(0, 16, |i| i < 16) == BisectResult(index: 15, runs: 4)
+    and bisect_index(0, 16, |i| i < 7) == BisectResult(index: 6, runs: 4)
+    and bisect_index(0, 1, |_| false) == BisectResult(index: 0, runs: 0)
+}
+
+fn same_signature(a: IrFunc@compiler/ir/tree, b: IrFunc@compiler/ir/tree) -> bool {
+  a.params.len() == b.params.len()
+    and a.param_ymm == b.param_ymm
+    and a.ret_ymm == b.ret_ymm
+    and a.ret_places == b.ret_places
+}
+test same_signature_checks_param_count_vector_flags_and_return_places {
+  let body = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let f = IrFunc@compiler/ir/tree(name: "f", params: ["a"], param_ymm: [false], ret_ymm: false, ret_places: [], body: body);
+  let renamed = IrFunc@compiler/ir/tree(name: "f", params: ["x"], param_ymm: [false], ret_ymm: false, ret_places: [], body: body);
+  let extra_param = IrFunc@compiler/ir/tree(name: "f", params: ["a", "b"], param_ymm: [false, false], ret_ymm: false, ret_places: [], body: body);
+  let vector_ret = IrFunc@compiler/ir/tree(name: "f", params: ["a"], param_ymm: [false], ret_ymm: true, ret_places: [], body: body);
+  same_signature(f, renamed) and not same_signature(f, extra_param) and not same_signature(f, vector_ret)
+}
+
+record FunctionChanges {
+  after_by_name: Map[string, IrFunc@compiler/ir/tree],
+  added: List[IrFunc@compiler/ir/tree],
+  changed: Vec[string],
+  signature_changed: bool
+}
+
+fn scan_changes(before: List[IrFunc@compiler/ir/tree], after_by_name: Map[string, IrFunc@compiler/ir/tree],
+  before_names: Map[string, bool], changed: Vec[string], sig_changed: bool,
+  after: List[IrFunc@compiler/ir/tree]) -> FunctionChanges {
+  match before {
+    Nil() => FunctionChanges(
+      after_by_name: after_by_name,
+      added: after.filter(|f| not before_names.contains(f.name)),
+      changed: changed,
+      signature_changed: sig_changed),
+    Cons(f, tail) => {
+      let seen = before_names.with_entry(f.name, true);
+      match after_by_name.value_of(f.name) {
+        None() => scan_changes(tail, after_by_name, seen, changed, sig_changed, after),
+        Some(next) =>
+          if next == f { scan_changes(tail, after_by_name, seen, changed, sig_changed, after) }
+          else { scan_changes(tail, after_by_name, seen, changed.push(f.name), sig_changed or not same_signature(f, next), after) }
+      }
+    }
+  }
+}
+
+fn function_changes(before: List[IrFunc@compiler/ir/tree], after: List[IrFunc@compiler/ir/tree]) -> FunctionChanges {
+  let after_by_name = after.fold(empty_map(), |m, f| m.with_entry(f.name, f));
+  scan_changes(before, after_by_name, empty_map(), empty_vec(), false, after)
+}
+test function_changes_lists_only_modified_functions_and_flags_signature_changes {
+  let body_a = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let body_b = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b"))));
+  let same_f = IrFunc@compiler/ir/tree(name: "same", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let mod_before = IrFunc@compiler/ir/tree(name: "mod", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let mod_after = IrFunc@compiler/ir/tree(name: "mod", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
+  let sig_after = IrFunc@compiler/ir/tree(name: "mod", params: ["x"], param_ymm: [false], ret_ymm: false, ret_places: [], body: body_b);
+  let added = IrFunc@compiler/ir/tree(name: "added", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let plain = function_changes([same_f, mod_before], [same_f, mod_after, added]);
+  let with_sig = function_changes([same_f, mod_before], [same_f, sig_after]);
+  plain.changed.to_list() == ["mod"] and plain.added == [added] and plain.signature_changed == false
+    and with_sig.changed.to_list() == ["mod"] and with_sig.signature_changed == true
+}
+
+fn take_prefix_loop(names: Vec[string], count: i64, at: i64, taken: Map[string, bool]) -> Map[string, bool] {
+  if at >= count { taken }
+  else { take_prefix_loop(names, count, at + 1, taken.with_entry(names.at(at), true)) }
+}
+
+fn take_prefix(names: Vec[string], count: i64) -> Map[string, bool] {
+  take_prefix_loop(names, count, 0, empty_map())
+}
+test take_prefix_selects_only_the_first_count_names {
+  let names = empty_vec().push("a").push("b").push("c");
+  let taken = take_prefix(names, 2);
+  taken.contains("a") and taken.contains("b") and not taken.contains("c")
+}
+
+fn mix_funcs(before: List[IrFunc@compiler/ir/tree], changes: FunctionChanges,
+  take: Map[string, bool]) -> List[IrFunc@compiler/ir/tree] {
+  let merged = before.map(|f|
+    if take.contains(f.name) { changes.after_by_name.value_of(f.name).unwrap_or(f) } else { f });
+  merged ++ changes.added
+}
+test mix_funcs_replaces_selected_functions_and_keeps_removed_and_added_helpers {
+  let body_a = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let body_b = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b"))));
+  let f1 = IrFunc@compiler/ir/tree(name: "f", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let f2 = IrFunc@compiler/ir/tree(name: "f", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
+  let gone = IrFunc@compiler/ir/tree(name: "gone", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let added = IrFunc@compiler/ir/tree(name: "added", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
+  let changes = function_changes([f1, gone], [f2, added]);
+  let none_taken = mix_funcs([f1, gone], changes, empty_map());
+  let f_taken = mix_funcs([f1, gone], changes, empty_map().with_entry("f", true));
+  none_taken == [f1, gone, added] and f_taken == [f2, gone, added]
+}
+
+fn mix_program(before: IrProgram@compiler/ir/tree, after: IrProgram@compiler/ir/tree,
+  changes: FunctionChanges, take: Map[string, bool]) -> IrProgram@compiler/ir/tree {
+  let funcs = mix_funcs(before.program_funcs(), changes, take);
+  before.with_program_stored(funcs, after.program_stored(), after.program_statics())
+}
+
+fn collect_states_loop(current: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir],
+  states: Vec[IrProgram@compiler/ir/tree]) -> Vec[IrProgram@compiler/ir/tree] {
+  match steps {
+    Nil() => states,
+    Cons(head, tail) => {
+      let next = region { (head.run)(current) };
+      collect_states_loop(next, tail, states.push(next))
+    }
+  }
+}
+
+fn collect_states(lowered: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir]) -> Vec[IrProgram@compiler/ir/tree] {
+  collect_states_loop(lowered, steps, empty_vec().push(lowered))
+}
+
+fn pass_names_vec(steps: List[IrPass@compiler/ir], acc: Vec[string]) -> Vec[string] {
+  match steps {
+    Nil() => acc,
+    Cons(head, tail) => pass_names_vec(tail, acc.push(head.name))
+  }
+}
+
+fn status_text(self: ExitStatus@std/os/exec) -> string {
+  match self {
+    Exited(code) => format("exit {code}"),
+    Signaled(signal) => format("signal {signal}")
+  }
+}
+test status_text_names_exit_codes_and_signals {
+  Exited@std/os/exec(code: 0).status_text() == "exit 0"
+    and Signaled@std/os/exec(signal: 11).status_text() == "signal 11"
+}
+
+fn describe_difference(good: CommandOutput@std/os/exec, bad: CommandOutput@std/os/exec) -> string {
+  let status_part = if good.status == bad.status { "" }
+    else { format("  status: {} -> {}\n", good.status.status_text(), bad.status.status_text()) };
+  let out_part = if good.stdout == bad.stdout { "" }
+    else { format("  stdout: {} bytes -> {} bytes\n", good.stdout.len(), bad.stdout.len()) };
+  let err_part = if good.stderr == bad.stderr { "" }
+    else { format("  stderr: {} bytes -> {} bytes\n", good.stderr.len(), bad.stderr.len()) };
+  format("{status_part}{out_part}{err_part}")
+}
+test describe_difference_lists_only_what_changed {
+  let ok_out = CommandOutput@std/os/exec(status: Exited@std/os/exec(code: 0), stdout: "hi", stderr: "");
+  let bad_out = CommandOutput@std/os/exec(status: Signaled@std/os/exec(signal: 11), stdout: "hi", stderr: "boom");
+  describe_difference(ok_out, bad_out) == "  status: exit 0 -> signal 11\n  stderr: 0 bytes -> 4 bytes\n"
+}
+
+fn run_ir_program(ir: IrProgram@compiler/ir/tree, package: Option[Package@compiler/binary/package],
+  icon: List[IconImage@compiler/binary/pe], arguments: List[string]) -> CommandOutput@std/os/exec using (io) {
+  let target = host_target@compiler/target();
+  let exe = region {
+    let image = ir.emit_program@compiler/link(target, false, false, false, None());
+    executable@compiler/binary(target, image.code, image.links, image.symbols, image.imports, package, icon, None()).executable
+  };
+  let held = match image_of@std/os/exec(exe) {
+    Ok(img) => img,
+    Err(e) => panic("qdx ir bisect could not load the built program into memory: {e}")
+  };
+  let result = image_command@std/os/exec(held, arguments).output();
+  held.close();
+  match result {
+    Ok(out) => out,
+    Err(e) => panic("qdx ir bisect could not run the built program: {e}")
+  }
+}
+
+record PassBisect { index: i64, runs: i64, bad: CommandOutput@std/os/exec }
+
+fn bisect_passes_loop(lo: i64, hi: i64, runs: i64, bad: CommandOutput@std/os/exec,
+  good: CommandOutput@std/os/exec, states: Vec[IrProgram@compiler/ir/tree],
+  package: Option[Package@compiler/binary/package], icon: List[IconImage@compiler/binary/pe],
+  arguments: List[string]) -> PassBisect using (io) {
+  if hi - lo <= 1 { PassBisect(index: lo, runs: runs, bad: bad) }
+  else {
+    let mid = lo + (hi - lo) / 2;
+    let out = run_ir_program(states.at(mid), package, icon, arguments);
+    if out == good { bisect_passes_loop(mid, hi, runs + 1, bad, good, states, package, icon, arguments) }
+    else { bisect_passes_loop(lo, mid, runs + 1, out, good, states, package, icon, arguments) }
+  }
+}
+
+fn find_func(funcs: List[IrFunc@compiler/ir/tree], name: string) -> Option[IrFunc@compiler/ir/tree] {
+  funcs.first_where(|f| f.name == name)
+}
+
+fn bisect_command(program: string, arguments: List[string]) -> i64 using (io) {
+  with bundled_root@compiler/workspace = checkout_root() {
+    let stage = check_and_hash@compiler/check(program.trim_program@compiler/workspace(), "main",
+      host_target@compiler/target().os());
+    let lowered = region { stage.checked.lower@compiler/ir/lower(stage.hashes) };
+    let steps = passes@compiler/ir();
+    let names = pass_names_vec(steps, empty_vec());
+    let states = collect_states(lowered, steps);
+    let last = states.len() - 1;
+    let package = stage.checked.package;
+    let icon = stage.checked.icon;
+    let good = run_ir_program(states.at(0), package, icon, arguments);
+    let final = run_ir_program(states.at(last), package, icon, arguments);
+    if good == final {
+      print("no difference between lowered and optimised ({})", good.status.status_text());
+      0
+    } else {
+      let found_pass = bisect_passes_loop(0, last, 2, final, good, states, package, icon, arguments);
+      let culprit_pass = found_pass.index;
+      let before = states.at(culprit_pass);
+      let after = states.at(culprit_pass + 1);
+      let pass_name = names.at(culprit_pass);
+      print("first failing pass: {pass_name} (pass {} of {last}, found in {} runs)", culprit_pass + 1, found_pass.runs);
+      print_part("{}", describe_difference(good, found_pass.bad));
+      let changes = function_changes(before.program_funcs(), after.program_funcs());
+      if changes.signature_changed {
+        print("function bisect skipped: {pass_name} changed function signatures ({} changed functions)", changes.changed.len());
+      } else if changes.changed.len() == 0 {
+        print("no existing function body changed in {pass_name} (check added functions or stored data)");
+      } else {
+        let found_fn = bisect_index(0, changes.changed.len(), |count| {
+          let mixed = mix_program(before, after, changes, take_prefix(changes.changed, count));
+          run_ir_program(mixed, package, icon, arguments) == good
+        });
+        let fn_name = changes.changed.at(found_fn.index);
+        let solo_mixed = mix_program(before, after, changes, empty_map().with_entry(fn_name, true));
+        let solo_fails = run_ir_program(solo_mixed, package, icon, arguments) != good;
+        let kind = if solo_fails { "reproduces on its own" } else { "interacts with earlier functions in the pass" };
+        print("first failing function: {fn_name} ({} changed, found in {} runs, {kind})",
+          changes.changed.len(), found_fn.runs + 1);
+        match find_func(before.program_funcs(), fn_name) {
+          Some(f) => print_part("== before {pass_name} {fn_name}\n{}", f.func_text()),
+          None() => 0
+        };
+        match changes.after_by_name.value_of(fn_name) {
+          Some(f) => print_part("== after {pass_name} {fn_name}\n{}", f.func_text()),
+          None() => 0
+        };
+      };
+      1
+    }
+  }
+}
