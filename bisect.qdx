@@ -4,6 +4,7 @@ const timeout_multiplier: i64 = 10
 
 const preview_limit: i64 = 80
 
+#[derive(Equal, Show, Report)]
 record BisectResult { index: i64, runs: i64 }
 
 fn bisect_index_loop(lo: i64, hi: i64, runs: i64, is_good: fn(i64) -> bool) -> BisectResult {
@@ -40,17 +41,15 @@ test same_signature_checks_param_count_vector_flags_and_return_places {
   same_signature(f, renamed) and not same_signature(f, extra_param) and not same_signature(f, vector_ret)
 }
 
-fn direct_callees(self, acc: List[string]) -> List[string] derived {
-  self.fold_fields(acc, |seen, field| {
-    if type_holds[field.type, Value@compiler/ir/tree]() { field.value.direct_callees(seen) } else { seen }
-  })
-}
-
-fn direct_callees(self: Value@compiler/ir/tree, acc: List[string]) -> List[string] {
+fn value_direct_callees(self: Value@compiler/ir/tree, acc: List[string]) -> List[string] {
   match self.kind {
     VCall(name, type_args, _) => Cons(head: name.instance_label@compiler/source(type_args), tail: acc),
-    others => derived self.direct_callees(acc)
+    others => self.kind.fold_parts[Value@compiler/ir/tree](acc, |seen, v| v.value_direct_callees(seen))
   }
+}
+
+fn direct_callees(self: Term@compiler/ir/tree, acc: List[string]) -> List[string] {
+  self.fold_parts[Value@compiler/ir/tree](acc, |seen, v| v.value_direct_callees(seen))
 }
 
 record FunctionChanges {
@@ -248,9 +247,17 @@ record ActiveState {
   program: IrProgram@compiler/ir/tree
 }
 
+fn same_stored_blocks(a: List[StoredBlock@compiler/ir/tree], b: List[StoredBlock@compiler/ir/tree]) -> bool {
+  match (a, b) {
+    (Nil(), Nil()) => true,
+    (Cons(x, xt), Cons(y, yt)) => x.id == y.id and x.parts == y.parts and same_stored_blocks(xt, yt),
+    (Cons(..), Nil()) | (Nil(), Cons(..)) => false
+  }
+}
+
 fn ir_changed(a: IrProgram@compiler/ir/tree, b: IrProgram@compiler/ir/tree) -> bool {
   a.program_funcs() != b.program_funcs()
-    or a.program_stored() != b.program_stored()
+    or not same_stored_blocks(a.program_stored(), b.program_stored())
     or a.program_statics() != b.program_statics()
 }
 
@@ -273,12 +280,14 @@ fn collect_active_states(lowered: IrProgram@compiler/ir/tree, steps: List[IrPass
     empty_vec().push(ActiveState(pass_number: 0, pass_name: "lowered", program: lowered)))
 }
 
+#[derive(Equal)]
 union CheckedFile {
   NotChecked(),
   MissingFile(),
   PresentFile(size: i64, hash: bytes)
 }
 
+#[derive(Equal)]
 union RunOutcome {
   Finished(status: ExitStatus@std/os/exec, stdout: bytes, stderr: bytes, file: CheckedFile),
   Hung(timeout_ms: i64)

@@ -1,5 +1,14 @@
 const indent_step: string = "  "
 
+const fn case_name_code[T](value: Code[T]) -> Code[string] {
+  by_case(value, |c, _| {
+    let name = c.name;
+    code { $name }
+  })
+}
+
+fn case_name[T](self: T) -> string { $(case_name_code(code { self })) }
+
 fn is_capital(letter: u8) -> bool { letter >= 'A' and letter <= 'Z' }
 
 fn second_capital(self: string, at: i64) -> i64 {

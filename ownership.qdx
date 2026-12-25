@@ -171,26 +171,39 @@ fn index_in(self: List[string], name: string, at: i64) -> i64 {
   }
 }
 
-fn bindings(self, name: string, so_far: List[Binding]) -> List[Binding] derived {
-  self.fold_fields(so_far, |seen, field| {
-    if type_holds[field.type, Step@compiler/ir/tree]() { field.value.bindings(name, seen) } else { seen }
-  })
-}
-
-fn bindings(self: Step@compiler/ir/tree, name: string, so_far: List[Binding]) -> List[Binding] {
-  match self {
-    StLet(bound, _, value) =>
-      value.bindings(name, if bound == name { Cons(head: OfValue(value: value, slot: None()), tail: so_far) } else { so_far }),
-    StFields(names, _, value) => {
-      let slot = names.index_in(name, 0);
-      value.bindings(name, if slot >= 0 { Cons(head: OfValue(value: value, slot: Some(value: slot)), tail: so_far) } else { so_far })
-    },
-    StRun(value) => value.bindings(name, so_far)
+trait Bindings {
+  fn bindings(self, name: string, so_far: List[Binding]) -> List[Binding] {
+    $(fold_holding[Step@compiler/ir/tree](code { self }, code { so_far },
+      fn[F: Bindings]|seen, part| code { $part.bindings(name, $seen) }))
   }
 }
 
-fn bindings(self: IrArm@compiler/ir/tree, name: string, so_far: List[Binding]) -> List[Binding] {
-  self.body.bindings(name, if self.bound_names().contains(name) { Cons(head: OfCase(), tail: so_far) } else { so_far })
+impl Bindings for Term@compiler/ir/tree {}
+
+impl Bindings for Value@compiler/ir/tree {}
+
+impl Bindings for ValueKind@compiler/ir/tree {}
+
+impl[T: Bindings] Bindings for List[T] {}
+
+impl Bindings for Step@compiler/ir/tree {
+  fn bindings(self: Step@compiler/ir/tree, name: string, so_far: List[Binding]) -> List[Binding] {
+    match self {
+      StLet(bound, _, value) =>
+        value.bindings(name, if bound == name { Cons(head: OfValue(value: value, slot: None()), tail: so_far) } else { so_far }),
+      StFields(names, _, value) => {
+        let slot = names.index_in(name, 0);
+        value.bindings(name, if slot >= 0 { Cons(head: OfValue(value: value, slot: Some(value: slot)), tail: so_far) } else { so_far })
+      },
+      StRun(value) => value.bindings(name, so_far)
+    }
+  }
+}
+
+impl Bindings for IrArm@compiler/ir/tree {
+  fn bindings(self: IrArm@compiler/ir/tree, name: string, so_far: List[Binding]) -> List[Binding] {
+    self.body.bindings(name, if self.bound_names().contains(name) { Cons(head: OfCase(), tail: so_far) } else { so_far })
+  }
 }
 
 fn indent_of(depth: i64) -> string { if depth <= 0 { "" } else { format("{indent_step}{}", indent_of(depth - 1)) } }
@@ -439,7 +452,7 @@ fn trace_funcs(self: Tracing, out: &mut Traced, funcs: List[IrFunc@compiler/ir/t
     Nil() => (),
     Cons(f, tail) => {
       let updates = self.updates.notes_at(f.name);
-      let suffix = if updates == [] { " updates no Vec" } else { "" };
+      let suffix = if updates.len() == 0 { " updates no Vec" } else { "" };
       out.add_line(0, format("== {}{suffix}", f.name));
       self.trace_updates(&mut out, updates);
       self.trace_funcs(&mut out, tail);

@@ -1,3 +1,4 @@
+#[derive(CommandLine@std/cli/derive)]
 #[about = "Explore what the qdx compiler does to a program.", rename_all = "kebab-case"]
 union IrCommand {
   #[about = "Show a function after lowering and after each optimiser pass that changes it."]

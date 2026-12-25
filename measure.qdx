@@ -1,3 +1,4 @@
+#[derive(Equal, Show, Report)]
 record InstructionCounts {
   total: i64,
   push_pop: i64,
