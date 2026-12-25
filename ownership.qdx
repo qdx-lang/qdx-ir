@@ -137,7 +137,7 @@ fn is_vec_read(self: MachineOp@compiler/check/builtins) -> bool {
   match self {
     MVec(op) => match op {
       VoAt(..) | VoAtUnchecked(..) => true,
-      VoEmpty() | VoWithCapacity(..) | VoWithAt(..) | VoPushed(..) | VoTruncated(..)
+      VoEmpty() | VoOfLength(..) | VoPutRange(..) | VoWithCapacity(..) | VoWithAt(..) | VoPushed(..) | VoTruncated(..)
         | VoWithAtInPlace(..) | VoPushedInPlace(..) | VoTruncatedInPlace(..) | VoTruncatedUnchecked(..) => false
     },
     MHalt() | MStop() | MLen() | MHeapOffset() | MPageOffset() | MExtern(..) | MHeapSize() | MByte() | MNoPointer()

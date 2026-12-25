@@ -42,7 +42,7 @@ fn builtin_name(self: MachineOp@compiler/check/builtins) -> string {
     MRaw(op) => format("raw_{}", op.case_name().without_prefix()),
     MSimd(op) => match op {
       SoFloat(fop, _) => format("simd_float_{}", fop.case_name().without_prefix()),
-      SoSplat(..) | SoLoadLe(..) | SoToBytes() | SoLane(..) | SoBitcast()
+      SoReadItems(..) | SoWriteItems(..) | SoSplat(..) | SoLoadLe(..) | SoToBytes() | SoLane(..) | SoBitcast()
         | SoAdd(..) | SoSub(..) | SoMul(..) | SoAnd() | SoOr() | SoXor() | SoAndn() | SoNot()
         | SoShl(..) | SoShr(..) | SoShrZero(..) | SoRor(..) | SoCmpeq(..) | SoCmpgt(..)
         | SoMovemask() | SoEq() | SoNe() | SoShuffleBytes()
