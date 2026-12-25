@@ -62,3 +62,7 @@ fn before_pass(self: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir]
     Cons(head, tail) => if head.name == name { self } else { region { (head.run)(self) }.before_pass(tail, name) }
   }
 }
+
+fn find_pass(self: List[IrPass@compiler/ir], name: string) -> Option[IrPass@compiler/ir] {
+  self.first_where(|p| p.name == name)
+}

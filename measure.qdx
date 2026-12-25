@@ -1,0 +1,271 @@
+record InstructionCounts {
+  total: i64,
+  push_pop: i64,
+  mem: i64,
+  branch: i64,
+  call: i64,
+  div: i64,
+  rep: i64
+}
+
+fn number_after(line: string, prefix: string) -> Option[i64] {
+  match line.index_of(prefix, 0) {
+    None() => None(),
+    Some(at) => {
+      let start = at + prefix.len();
+      let rest = line.slice(start, line.len());
+      let end = rest.index_of(" ", 0).unwrap_or(rest.len());
+      match rest.slice(0, end).parse() {
+        Ok(n) => Some(value: n),
+        Err(_) => None()
+      }
+    }
+  }
+}
+
+fn parse_counts_pair(first: string, second: string) -> Option[InstructionCounts] {
+  if not first.starts_with("instructions ") { None() }
+  else {
+    let total = number_after(first, "instructions ")?;
+    let push_pop = number_after(second, "push_pop ")?;
+    let mem = number_after(second, "mem ")?;
+    let branch = number_after(second, "branch ")?;
+    let call = number_after(second, "call ")?;
+    let div = number_after(second, "div ")?;
+    let rep = number_after(second, "rep ")?;
+    Some(value: InstructionCounts(total: total, push_pop: push_pop, mem: mem, branch: branch, call: call, div: div, rep: rep))
+  }
+}
+
+fn parse_counts_lines(lines: List[string], last: Option[InstructionCounts]) -> Option[InstructionCounts] {
+  match lines {
+    Nil() => last,
+    Cons(first, Cons(second, rest)) => {
+      let next = match parse_counts_pair(first, second) {
+        Some(c) => Some(value: c),
+        None() => last
+      };
+      parse_counts_lines(Cons(head: second, tail: rest), next)
+    },
+    Cons(_, Nil()) => last
+  }
+}
+
+fn parse_instruction_counts(stderr: bytes) -> Option[InstructionCounts] {
+  match stderr.to_string() {
+    Err(_) => None(),
+    Ok(text) => parse_counts_lines(text.lines(), None())
+  }
+}
+test parse_instruction_counts_reads_the_final_counter_block {
+  let sample = "some warning\ninstructions 1250\n  push_pop 40 mem 300 branch 120 call 15 div 2 rep 8\n";
+  parse_instruction_counts(sample.to_bytes())
+    == Some(value: InstructionCounts(total: 1250, push_pop: 40, mem: 300, branch: 120, call: 15, div: 2, rep: 8))
+    and parse_instruction_counts("no counts here\n".to_bytes()) == None()
+}
+
+fn repeat_space(n: i64) -> string {
+  if n <= 0 { "" } else { format(" {}", repeat_space(n - 1)) }
+}
+
+fn pad_right(text: string, width: i64) -> string {
+  format("{text}{}", repeat_space(width - text.len()))
+}
+
+fn pad_left(text: string, width: i64) -> string {
+  format("{}{text}", repeat_space(width - text.len()))
+}
+
+fn format_delta(base: i64, current: i64) -> string {
+  let diff = current - base;
+  if diff == 0 { "0" }
+  else {
+    let sign = if diff > 0 { "+" } else { "-" };
+    let abs_diff = if diff < 0 { -diff } else { diff };
+    if base <= 0 { format("{sign}{abs_diff}") }
+    else {
+      let tenths = abs_diff * 1000 / base;
+      let whole = tenths / 10;
+      let frac = tenths % 10;
+      format("{sign}{abs_diff} ({sign}{whole}.{frac}%)")
+    }
+  }
+}
+test format_delta_shows_signed_count_and_percent {
+  format_delta(1000, 1000) == "0"
+    and format_delta(1000, 875) == "-125 (-12.5%)"
+    and format_delta(1000, 1041) == "+41 (+4.1%)"
+}
+
+fn format_count_row(name: string, c: InstructionCounts, delta: string) -> string {
+  format("{}  {}  {}  {}  {}  {}  {}  {}\n",
+    pad_right(name, 10),
+    pad_left(c.total.to_text(), 12),
+    pad_left(delta, 18),
+    pad_left(c.mem.to_text(), 10),
+    pad_left(c.branch.to_text(), 10),
+    pad_left(c.call.to_text(), 9),
+    pad_left(c.div.to_text(), 7),
+    pad_left(c.rep.to_text(), 7))
+}
+
+fn measure_header() -> string {
+  format("{}  {}  {}  {}  {}  {}  {}  {}\n",
+    pad_right("pass", 10),
+    pad_left("instructions", 12),
+    pad_left("delta", 18),
+    pad_left("mem", 10),
+    pad_left("branch", 10),
+    pad_left("call", 9),
+    pad_left("div", 7),
+    pad_left("rep", 7))
+}
+
+fn measure_ir_program(ir: IrProgram@compiler/ir/tree, package: Option[Package@compiler/binary/package],
+  icon: List[IconImage@compiler/binary/pe], arguments: List[string]) -> Option[InstructionCounts] using (io) {
+  let target = host_target@compiler/target();
+  let exe = region {
+    let image = ir.emit_program@compiler/link(target, false, true, false, None());
+    executable@compiler/binary(target, image.code, image.links, image.symbols, image.imports, package, icon, None()).executable
+  };
+  let held = match image_of@std/os/exec(exe) {
+    Ok(img) => img,
+    Err(e) => panic("qdx ir measure could not load the built program into memory: {e}")
+  };
+  let pid = own_id@std/os();
+  let out_path = format("/tmp/qdx-ir-measure-{pid}.out");
+  let err_path = format("/tmp/qdx-ir-measure-{pid}.err");
+  let base_cmd = image_command@std/os/exec(held, arguments);
+  let cmd = {
+    let mut c = base_cmd;
+    c.env_mode = InheritEnv@std/os/exec();
+    c.stdin = Null@std/os/exec();
+    c.stdout = File@std/os/exec(path: out_path);
+    c.stderr = File@std/os/exec(path: err_path);
+    c
+  };
+  let child = match cmd.spawn() {
+    Ok(ch) => ch,
+    Err(e) => {
+      held.close();
+      remove_tree@std/os(out_path);
+      remove_tree@std/os(err_path);
+      panic("qdx ir measure could not run the built program: {e}")
+    }
+  };
+  child.wait();
+  let stderr = read_file@std/os(err_path).unwrap_or("");
+  held.close();
+  remove_tree@std/os(out_path);
+  remove_tree@std/os(err_path);
+  parse_instruction_counts(stderr)
+}
+
+fn run_suffix_passes(program: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir]) -> IrProgram@compiler/ir/tree {
+  match steps {
+    Nil() => program,
+    Cons(head, tail) => run_suffix_passes(region { (head.run)(program) }, tail)
+  }
+}
+
+fn measure_cumulative_loop(current: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir],
+  prev_counts: InstructionCounts, lowered_counts: InstructionCounts,
+  package: Option[Package@compiler/binary/package], icon: List[IconImage@compiler/binary/pe],
+  arguments: List[string]) -> i64 using (io) {
+  match steps {
+    Nil() => {
+      print_part("{}", format_count_row("total", prev_counts, format_delta(lowered_counts.total, prev_counts.total)));
+      0
+    },
+    Cons(head, tail) => {
+      let next = region { (head.run)(current) };
+      if not ir_changed(current, next) {
+        print("{}  unchanged", pad_right(head.name, 10));
+        measure_cumulative_loop(next, tail, prev_counts, lowered_counts, package, icon, arguments)
+      } else {
+        match measure_ir_program(next, package, icon, arguments) {
+          None() => {
+            print("{}  no count (stopped before main returned)", pad_right(head.name, 10));
+            measure_cumulative_loop(next, tail, prev_counts, lowered_counts, package, icon, arguments)
+          },
+          Some(counts) => {
+            print_part("{}", format_count_row(head.name, counts, format_delta(prev_counts.total, counts.total)));
+            measure_cumulative_loop(next, tail, counts, lowered_counts, package, icon, arguments)
+          }
+        }
+      }
+    }
+  }
+}
+
+fn measure_ablation_loop(current: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir],
+  full_counts: InstructionCounts, package: Option[Package@compiler/binary/package],
+  icon: List[IconImage@compiler/binary/pe], arguments: List[string]) -> i64 using (io) {
+  match steps {
+    Nil() => 0,
+    Cons(head, tail) => {
+      let next = region { (head.run)(current) };
+      if not ir_changed(current, next) {
+        print("{}  unchanged", pad_right(head.name, 10));
+        measure_ablation_loop(next, tail, full_counts, package, icon, arguments)
+      } else {
+        let without = run_suffix_passes(current, tail);
+        match measure_ir_program(without, package, icon, arguments) {
+          None() => {
+            print("{}  no count (stopped before main returned)", pad_right(head.name, 10));
+            measure_ablation_loop(next, tail, full_counts, package, icon, arguments)
+          },
+          Some(counts) => {
+            print_part("{}", format_count_row(head.name, counts, format_delta(counts.total, full_counts.total)));
+            measure_ablation_loop(next, tail, full_counts, package, icon, arguments)
+          }
+        }
+      }
+    }
+  }
+}
+
+fn measure_command(program: string, test_name: Option[string], ablation: bool, arguments: List[string]) -> i64 using (io) {
+  with bundled_root@compiler/workspace = checkout_root() {
+    let trimmed = program.trim_program@compiler/workspace();
+    let target_os = host_target@compiler/target().os();
+    let stage = match test_name {
+      None() => check_and_hash@compiler/check(trimmed, "main", target_os),
+      Some(wanted) => check_and_hash_for_test@compiler/check(trimmed, "run_tests@std/test", wanted, target_os)
+    };
+    let run_args = match test_name {
+      None() => arguments,
+      Some(wanted) => Cons(head: wanted, tail: arguments)
+    };
+    let lowered = region { stage.checked.lower@compiler/ir/lower(stage.hashes) };
+    let steps = passes@compiler/ir();
+    let package = stage.checked.package;
+    let icon = stage.checked.icon;
+    if ablation {
+      let full = run_suffix_passes(lowered, steps);
+      match measure_ir_program(full, package, icon, run_args) {
+        None() => {
+          print_error("optimised program wrote no instruction count (it may have stopped via halt, panic or a runtime error)");
+          1
+        },
+        Some(full_counts) => {
+          print_part("{}", measure_header());
+          print_part("{}", format_count_row("optimised", full_counts, "baseline"));
+          measure_ablation_loop(lowered, steps, full_counts, package, icon, run_args)
+        }
+      }
+    } else {
+      match measure_ir_program(lowered, package, icon, run_args) {
+        None() => {
+          print_error("lowered program wrote no instruction count (it may have stopped via halt, panic or a runtime error)");
+          1
+        },
+        Some(lowered_counts) => {
+          print_part("{}", measure_header());
+          print_part("{}", format_count_row("lowered", lowered_counts, "baseline"));
+          measure_cumulative_loop(lowered, steps, lowered_counts, lowered_counts, package, icon, run_args)
+        }
+      }
+    }
+  }
+}

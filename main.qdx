@@ -5,14 +5,18 @@ union IrCommand {
     #[positional, help = "A directory or one .qdx file, named from the workspace."]
     program: string,
     #[positional, help = "The function to show, by name, as twice, or by label, as twice@sample."]
-    function: string
+    function: string,
+    #[rename = "pass", help = "Show only before and after this optimiser pass."]
+    pass_name: Option[string]
   ),
-  #[about = "Explain which Vec updates of a function copy, and what shares each Vec they copy."]
-  Unique(
+  #[about = "Explain why an optimiser pass made its decision on a function."]
+  Explain(
     #[positional, help = "A directory or one .qdx file, named from the workspace."]
     program: string,
     #[positional, help = "The function to explain, by name, as twice, or by label, as twice@sample."]
-    function: string
+    function: string,
+    #[rename = "pass", help = "Explain only this pass. [supported: unique]"]
+    pass_name: Option[string]
   ),
   #[about = "Find the first optimiser pass and function whose output differs from lowered IR."]
   Bisect(
@@ -24,6 +28,17 @@ union IrCommand {
     timeout: Option[i64],
     #[help = "Also compare the bytes of this file after each run."]
     check_file: Option[string],
+    #[after_dash, help = "Arguments passed to the program."]
+    arguments: List[string]
+  ),
+  #[about = "Measure the instruction count of each optimiser pass."]
+  Measure(
+    #[positional, help = "A directory or one .qdx file, named from the workspace."]
+    program: string,
+    #[rename = "test", help = "Measure one test of the program instead of main."]
+    test_name: Option[string],
+    #[help = "Skip each pass in turn to measure its marginal effect on the final program."]
+    ablation: bool,
     #[after_dash, help = "Arguments passed to the program."]
     arguments: List[string]
   )
@@ -42,7 +57,7 @@ fn unknown_function(program: string, function: string, stage: string) -> i64 {
   1
 }
 
-fn unique_command(program: string, function: string) -> i64 {
+fn explain_unique(program: string, function: string) -> i64 {
   with bundled_root@compiler/workspace = checkout_root() {
     let reached = lowered_program(program).before_pass(passes@compiler/ir(), "unique");
     if not reached.has_matching(function) {
@@ -51,22 +66,56 @@ fn unique_command(program: string, function: string) -> i64 {
   }
 }
 
-fn show_command(program: string, function: string) -> i64 {
-  with bundled_root@compiler/workspace = checkout_root() {
-    let lowered = lowered_program(program);
-    let first = lowered.matching_funcs(function);
-    if first == [] { unknown_function(program, function, "after lowering") }
-    else {
-      print_part("{}", first.map(|f| format("== lowered {}\n{}", f.name, f.func_text())).join(""));
-      passes@compiler/ir().explore(lowered, first, function)
+fn explain_command(program: string, function: string, pass_name: Option[string]) -> i64 {
+  match pass_name {
+    None() => explain_unique(program, function),
+    Some(name) => if name == "unique" { explain_unique(program, function) }
+      else {
+        print_error("explain supports 'unique' today, not '{name}'");
+        1
+      }
+  }
+}
+
+fn show_command(program: string, function: string, pass_name: Option[string]) -> i64 {
+  let steps = passes@compiler/ir();
+  match pass_name {
+    None() => with bundled_root@compiler/workspace = checkout_root() {
+      let lowered = lowered_program(program);
+      let first = lowered.matching_funcs(function);
+      if first == [] { unknown_function(program, function, "after lowering") }
+      else {
+        print_part("{}", first.map(|f| format("== lowered {}\n{}", f.name, f.func_text())).join(""));
+        steps.explore(lowered, first, function)
+      }
+    },
+    Some(wanted_pass) => match steps.find_pass(wanted_pass) {
+      None() => {
+        print_error("no optimiser pass named '{wanted_pass}' (available: {})", steps.map(|p| p.name).join(", "));
+        1
+      },
+      Some(step) => with bundled_root@compiler/workspace = checkout_root() {
+        let before_prog = lowered_program(program).before_pass(steps, wanted_pass);
+        let before = before_prog.matching_funcs(function);
+        if before == [] {
+          unknown_function(program, function, format("before {wanted_pass}, as earlier passes may have removed it"))
+        } else {
+          print_part("{}", before.map(|f| format("== before {wanted_pass} {}\n{}", f.name, f.func_text())).join(""));
+          let after_prog = region { (step.run)(before_prog) };
+          let after = after_prog.matching_funcs(function);
+          print_part("{}", report(wanted_pass, after, before));
+          0
+        }
+      }
     }
   }
 }
 
 fn main() -> i64 {
   match parse_command@std/cli[IrCommand]("qdx ir") {
-    Show(program, function) => show_command(program, function),
-    Unique(program, function) => unique_command(program, function),
-    Bisect(program, test_name, timeout, check_file, arguments) => bisect_command(program, test_name, timeout, check_file, arguments)
+    Show(program, function, pass_name) => show_command(program, function, pass_name),
+    Explain(program, function, pass_name) => explain_command(program, function, pass_name),
+    Bisect(program, test_name, timeout, check_file, arguments) => bisect_command(program, test_name, timeout, check_file, arguments),
+    Measure(program, test_name, ablation, arguments) => measure_command(program, test_name, ablation, arguments)
   }
 }
