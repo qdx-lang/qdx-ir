@@ -65,16 +65,12 @@ test parse_instruction_counts_reads_the_final_counter_block {
     and parse_instruction_counts("no counts here\n".to_bytes()) == None()
 }
 
-fn repeat_space(n: i64) -> string {
-  if n <= 0 { "" } else { format(" {}", repeat_space(n - 1)) }
-}
-
 fn pad_right(text: string, width: i64) -> string {
-  format("{text}{}", repeat_space(width - text.len()))
+  format("{text}{}", " ".repeat((width - text.len()).max(0)))
 }
 
 fn pad_left(text: string, width: i64) -> string {
-  format("{}{text}", repeat_space(width - text.len()))
+  format("{}{text}", " ".repeat((width - text.len()).max(0)))
 }
 
 fn format_delta(base: i64, current: i64) -> string {

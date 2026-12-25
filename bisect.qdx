@@ -315,7 +315,7 @@ fn outcome_status_text(self: RunOutcome) -> string {
 
 fn auto_timeout_ms(elapsed_ms: i64) -> i64 {
   let scaled = elapsed_ms * timeout_multiplier;
-  if scaled > min_auto_timeout_ms { scaled } else { min_auto_timeout_ms }
+  scaled.max(min_auto_timeout_ms)
 }
 test auto_timeout_ms_keeps_a_floor_and_scales_slow_programs {
   auto_timeout_ms(20) == 5000 and auto_timeout_ms(1200) == 12000

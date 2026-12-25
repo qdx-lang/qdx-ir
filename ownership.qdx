@@ -206,10 +206,8 @@ impl Bindings for IrArm@compiler/ir/tree {
   }
 }
 
-fn indent_of(depth: i64) -> string { if depth <= 0 { "" } else { format("{indent_step}{}", indent_of(depth - 1)) } }
-
 fn add_line(self: &mut Traced, depth: i64, text: string) -> () {
-  self.lines = self.lines.push(format("{}{text}\n", indent_of(depth)));
+  self.lines = self.lines.push(format("{}{text}\n", indent_step.repeat(depth)));
 }
 
 fn add_cause(self: &mut Traced, depth: i64, text: string) -> () {

@@ -17,8 +17,7 @@ test compiler_source_reads_the_source_of_the_compiler_pin {
 
 fn checkout_of(source: string, repository: string) -> string {
   let absolute = if source.starts_with("/") { source } else { format("{repository}{source}") };
-  if absolute.ends_with(compiler_directory) { absolute.slice(0, absolute.len() - compiler_directory.len()) }
-  else { format("{absolute}/../") }
+  absolute.strip_suffix(compiler_directory).unwrap_or(format("{absolute}/../"))
 }
 test checkout_of_is_the_directory_holding_the_compiler_library {
   checkout_of("../qdx/compiler", "/home/u/qdx-ir/") == "/home/u/qdx-ir/../qdx/"
