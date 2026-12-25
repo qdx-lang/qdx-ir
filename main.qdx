@@ -18,6 +18,10 @@ union IrCommand {
   Bisect(
     #[positional, help = "A directory or one .qdx file, named from the workspace."]
     program: string,
+    #[rename = "test", help = "Bisect one test of the program instead of main."]
+    test_name: Option[string],
+    #[help = "Stop a run after this many milliseconds. [default: auto]"]
+    timeout: Option[i64],
     #[after_dash, help = "Arguments passed to the program."]
     arguments: List[string]
   )
@@ -61,6 +65,6 @@ fn main() -> i64 {
   match parse_command@std/cli[IrCommand]("qdx ir") {
     Show(program, function) => show_command(program, function),
     Unique(program, function) => unique_command(program, function),
-    Bisect(program, arguments) => bisect_command(program, arguments)
+    Bisect(program, test_name, timeout, arguments) => bisect_command(program, test_name, timeout, arguments)
   }
 }

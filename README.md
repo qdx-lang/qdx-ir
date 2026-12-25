@@ -49,7 +49,7 @@ Lists each `Vec` update in the function as the `unique` pass sees it, and says w
 ### Find a pass that changes a program's output
 
 ```sh
-qdx ir bisect <program> [-- <arguments>...]
+qdx ir bisect <program> [--test <name>] [--timeout <ms>] [-- <arguments>...]
 ```
 
-Compiles and runs the lowered IR and the fully optimised IR from memory with the same arguments, comparing exit status, standard output and standard error. When both match, it exits with 0. When they differ, it binary-searches the pass list once each pass has been computed, then binary-searches the functions changed by that pass (when function signatures stayed the same), checks whether the culprit function reproduces the difference on its own, prints its IR before and after the pass, and exits with 1.
+Compiles and runs the lowered IR and the fully optimised IR from memory with the same arguments, comparing exit status, standard output, standard error and timeouts. `--test <name>` bisects one `test` of the program directly instead of `main`, and `--timeout <ms>` sets the per-run limit (by default scaled from the lowered run with a 5 second floor). When lowered and optimised match, it exits with 0. When they differ, it binary-searches only the passes that changed the IR, then binary-searches the functions changed by that pass (grouping any signature-changed function with its callers so passes such as `unbox` stay valid), checks whether the culprit reproduces on its own or finds an interacting earlier function, prints the IR before and after the pass, and exits with 1.

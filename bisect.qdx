@@ -1,3 +1,9 @@
+const min_auto_timeout_ms: i64 = 5000
+
+const timeout_multiplier: i64 = 10
+
+const preview_limit: i64 = 80
+
 record BisectResult { index: i64, runs: i64 }
 
 fn bisect_index_loop(lo: i64, hi: i64, runs: i64, is_good: fn(i64) -> bool) -> BisectResult {
@@ -34,29 +40,52 @@ test same_signature_checks_param_count_vector_flags_and_return_places {
   same_signature(f, renamed) and not same_signature(f, extra_param) and not same_signature(f, vector_ret)
 }
 
+fn direct_callees(self, acc: List[string]) -> List[string] derived {
+  self.fold_fields(acc, |seen, field| {
+    if type_holds[field.type, Value@compiler/ir/tree]() { field.value.direct_callees(seen) } else { seen }
+  })
+}
+
+fn direct_callees(self: Value@compiler/ir/tree, acc: List[string]) -> List[string] {
+  match self.kind {
+    VCall(name, type_args, _) => Cons(head: name.instance_label@compiler/source(type_args), tail: acc),
+    others => derived self.direct_callees(acc)
+  }
+}
+
 record FunctionChanges {
   after_by_name: Map[string, IrFunc@compiler/ir/tree],
   added: List[IrFunc@compiler/ir/tree],
   changed: Vec[string],
-  signature_changed: bool
+  changed_set: Map[string, bool],
+  sig_changed: Map[string, bool],
+  sig_changed_count: i64
 }
 
 fn scan_changes(before: List[IrFunc@compiler/ir/tree], after_by_name: Map[string, IrFunc@compiler/ir/tree],
-  before_names: Map[string, bool], changed: Vec[string], sig_changed: bool,
-  after: List[IrFunc@compiler/ir/tree]) -> FunctionChanges {
+  before_names: Map[string, bool], changed: Vec[string], changed_set: Map[string, bool],
+  sig_changed: Map[string, bool], sig_count: i64, after: List[IrFunc@compiler/ir/tree]) -> FunctionChanges {
   match before {
     Nil() => FunctionChanges(
       after_by_name: after_by_name,
       added: after.filter(|f| not before_names.contains(f.name)),
       changed: changed,
-      signature_changed: sig_changed),
+      changed_set: changed_set,
+      sig_changed: sig_changed,
+      sig_changed_count: sig_count),
     Cons(f, tail) => {
       let seen = before_names.with_entry(f.name, true);
       match after_by_name.value_of(f.name) {
-        None() => scan_changes(tail, after_by_name, seen, changed, sig_changed, after),
+        None() => scan_changes(tail, after_by_name, seen, changed, changed_set, sig_changed, sig_count, after),
         Some(next) =>
-          if next == f { scan_changes(tail, after_by_name, seen, changed, sig_changed, after) }
-          else { scan_changes(tail, after_by_name, seen, changed.push(f.name), sig_changed or not same_signature(f, next), after) }
+          if next == f { scan_changes(tail, after_by_name, seen, changed, changed_set, sig_changed, sig_count, after) }
+          else if same_signature(f, next) {
+            scan_changes(tail, after_by_name, seen, changed.push(f.name), changed_set.with_entry(f.name, true),
+              sig_changed, sig_count, after)
+          } else {
+            scan_changes(tail, after_by_name, seen, changed.push(f.name), changed_set.with_entry(f.name, true),
+              sig_changed.with_entry(f.name, true), sig_count + 1, after)
+          }
       }
     }
   }
@@ -64,7 +93,7 @@ fn scan_changes(before: List[IrFunc@compiler/ir/tree], after_by_name: Map[string
 
 fn function_changes(before: List[IrFunc@compiler/ir/tree], after: List[IrFunc@compiler/ir/tree]) -> FunctionChanges {
   let after_by_name = after.fold(empty_map(), |m, f| m.with_entry(f.name, f));
-  scan_changes(before, after_by_name, empty_map(), empty_vec(), false, after)
+  scan_changes(before, after_by_name, empty_map(), empty_vec(), empty_map(), empty_map(), 0, after)
 }
 test function_changes_lists_only_modified_functions_and_flags_signature_changes {
   let body_a = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
@@ -76,22 +105,116 @@ test function_changes_lists_only_modified_functions_and_flags_signature_changes 
   let added = IrFunc@compiler/ir/tree(name: "added", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
   let plain = function_changes([same_f, mod_before], [same_f, mod_after, added]);
   let with_sig = function_changes([same_f, mod_before], [same_f, sig_after]);
-  plain.changed.to_list() == ["mod"] and plain.added == [added] and plain.signature_changed == false
-    and with_sig.changed.to_list() == ["mod"] and with_sig.signature_changed == true
+  plain.changed.to_list() == ["mod"] and plain.added == [added] and plain.sig_changed_count == 0
+    and with_sig.changed.to_list() == ["mod"] and with_sig.sig_changed_count == 1
 }
 
-fn take_prefix_loop(names: Vec[string], count: i64, at: i64, taken: Map[string, bool]) -> Map[string, bool] {
+fn add_edge(edges: Map[string, List[string]], from: string, to: string) -> Map[string, List[string]] {
+  let prev = edges.value_of(from).unwrap_or([]);
+  edges.with_entry(from, Cons(head: to, tail: prev))
+}
+
+fn add_sig_edges_for(edges: Map[string, List[string]], caller: string, callees: List[string],
+  changed_set: Map[string, bool], sig_changed: Map[string, bool]) -> Map[string, List[string]] {
+  match callees {
+    Nil() => edges,
+    Cons(callee, tail) => {
+      let next = if callee != caller and sig_changed.contains(callee) and changed_set.contains(callee) {
+        add_edge(add_edge(edges, caller, callee), callee, caller)
+      } else { edges };
+      add_sig_edges_for(next, caller, tail, changed_set, sig_changed)
+    }
+  }
+}
+
+fn collect_sig_edges(funcs: List[IrFunc@compiler/ir/tree], edges: Map[string, List[string]],
+  changed_set: Map[string, bool], sig_changed: Map[string, bool]) -> Map[string, List[string]] {
+  match funcs {
+    Nil() => edges,
+    Cons(f, tail) => {
+      let next = if changed_set.contains(f.name) {
+        add_sig_edges_for(edges, f.name, f.body.direct_callees([]), changed_set, sig_changed)
+      } else { edges };
+      collect_sig_edges(tail, next, changed_set, sig_changed)
+    }
+  }
+}
+
+record VisitedGroup { visited: Map[string, bool], members: List[string] }
+
+fn visit_component(queue: List[string], edges: Map[string, List[string]],
+  visited: Map[string, bool], members: List[string]) -> VisitedGroup {
+  match queue {
+    Nil() => VisitedGroup(visited: visited, members: members.reverse()),
+    Cons(name, rest) => {
+      let neighbours = edges.value_of(name).unwrap_or([]).filter(|n| not visited.contains(n));
+      let next_visited = neighbours.fold(visited, |v, n| v.with_entry(n, true));
+      visit_component(neighbours ++ rest, edges, next_visited, Cons(head: name, tail: members))
+    }
+  }
+}
+
+fn build_singleton_groups(names: Vec[string], at: i64, groups: Vec[List[string]]) -> Vec[List[string]] {
+  if at >= names.len() { groups }
+  else { build_singleton_groups(names, at + 1, groups.push([names.at(at)])) }
+}
+
+fn build_connected_groups(names: Vec[string], at: i64, edges: Map[string, List[string]],
+  visited: Map[string, bool], groups: Vec[List[string]]) -> Vec[List[string]] {
+  if at >= names.len() { groups }
+  else {
+    let name = names.at(at);
+    if visited.contains(name) { build_connected_groups(names, at + 1, edges, visited, groups) }
+    else {
+      let comp = visit_component([name], edges, visited.with_entry(name, true), []);
+      build_connected_groups(names, at + 1, edges, comp.visited, groups.push(comp.members))
+    }
+  }
+}
+
+fn build_groups(before: List[IrFunc@compiler/ir/tree], after: List[IrFunc@compiler/ir/tree],
+  changes: FunctionChanges) -> Vec[List[string]] {
+  if changes.sig_changed_count == 0 {
+    build_singleton_groups(changes.changed, 0, empty_vec())
+  } else {
+    let e1 = collect_sig_edges(before, empty_map(), changes.changed_set, changes.sig_changed);
+    let edges = collect_sig_edges(after, e1, changes.changed_set, changes.sig_changed);
+    build_connected_groups(changes.changed, 0, edges, empty_map(), empty_vec())
+  }
+}
+test build_groups_merges_signature_changed_callee_with_its_callers {
+  let body_a = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let body_b = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b"))));
+  let call_callee = Term@compiler/ir/tree(steps: [],
+    result: val(VCall@compiler/ir/tree(name: "callee", type_args: [], args: [])));
+  let callee_before = IrFunc@compiler/ir/tree(name: "callee", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let callee_after = IrFunc@compiler/ir/tree(name: "callee", params: ["x"], param_ymm: [false], ret_ymm: false, ret_places: [], body: body_b);
+  let caller_before = IrFunc@compiler/ir/tree(name: "caller", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: call_callee);
+  let caller_after = IrFunc@compiler/ir/tree(name: "caller", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
+  let other_before = IrFunc@compiler/ir/tree(name: "other", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let other_after = IrFunc@compiler/ir/tree(name: "other", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
+  let before = [callee_before, caller_before, other_before];
+  let after = [callee_after, caller_after, other_after];
+  let changes = function_changes(before, after);
+  build_groups(before, after, changes).to_list() == [["callee", "caller"], ["other"]]
+}
+
+fn add_group(group: List[string], taken: Map[string, bool]) -> Map[string, bool] {
+  group.fold(taken, |m, name| m.with_entry(name, true))
+}
+
+fn take_group_prefix_loop(groups: Vec[List[string]], count: i64, at: i64, taken: Map[string, bool]) -> Map[string, bool] {
   if at >= count { taken }
-  else { take_prefix_loop(names, count, at + 1, taken.with_entry(names.at(at), true)) }
+  else { take_group_prefix_loop(groups, count, at + 1, add_group(groups.at(at), taken)) }
 }
 
-fn take_prefix(names: Vec[string], count: i64) -> Map[string, bool] {
-  take_prefix_loop(names, count, 0, empty_map())
+fn take_group_prefix(groups: Vec[List[string]], count: i64, extra: List[string]) -> Map[string, bool] {
+  take_group_prefix_loop(groups, count, 0, add_group(extra, empty_map()))
 }
-test take_prefix_selects_only_the_first_count_names {
-  let names = empty_vec().push("a").push("b").push("c");
-  let taken = take_prefix(names, 2);
-  taken.contains("a") and taken.contains("b") and not taken.contains("c")
+test take_group_prefix_selects_prefix_groups_plus_extra {
+  let groups = empty_vec().push(["a", "b"]).push(["c"]).push(["d"]);
+  let taken = take_group_prefix(groups, 1, ["d"]);
+  taken.contains("a") and taken.contains("b") and not taken.contains("c") and taken.contains("d")
 }
 
 fn mix_funcs(before: List[IrFunc@compiler/ir/tree], changes: FunctionChanges,
@@ -119,27 +242,43 @@ fn mix_program(before: IrProgram@compiler/ir/tree, after: IrProgram@compiler/ir/
   before.with_program_stored(funcs, after.program_stored(), after.program_statics())
 }
 
-fn collect_states_loop(current: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir],
-  states: Vec[IrProgram@compiler/ir/tree]) -> Vec[IrProgram@compiler/ir/tree] {
+record ActiveState {
+  pass_number: i64,
+  pass_name: string,
+  program: IrProgram@compiler/ir/tree
+}
+
+fn ir_changed(a: IrProgram@compiler/ir/tree, b: IrProgram@compiler/ir/tree) -> bool {
+  a.program_funcs() != b.program_funcs()
+    or a.program_stored() != b.program_stored()
+    or a.program_statics() != b.program_statics()
+}
+
+fn collect_active_loop(current: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir],
+  index: i64, states: Vec[ActiveState]) -> Vec[ActiveState] {
   match steps {
     Nil() => states,
     Cons(head, tail) => {
       let next = region { (head.run)(current) };
-      collect_states_loop(next, tail, states.push(next))
+      let next_states = if ir_changed(current, next) {
+        states.push(ActiveState(pass_number: index, pass_name: head.name, program: next))
+      } else { states };
+      collect_active_loop(next, tail, index + 1, next_states)
     }
   }
 }
 
-fn collect_states(lowered: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir]) -> Vec[IrProgram@compiler/ir/tree] {
-  collect_states_loop(lowered, steps, empty_vec().push(lowered))
+fn collect_active_states(lowered: IrProgram@compiler/ir/tree, steps: List[IrPass@compiler/ir]) -> Vec[ActiveState] {
+  collect_active_loop(lowered, steps, 1,
+    empty_vec().push(ActiveState(pass_number: 0, pass_name: "lowered", program: lowered)))
 }
 
-fn pass_names_vec(steps: List[IrPass@compiler/ir], acc: Vec[string]) -> Vec[string] {
-  match steps {
-    Nil() => acc,
-    Cons(head, tail) => pass_names_vec(tail, acc.push(head.name))
-  }
+union RunOutcome {
+  Finished(status: ExitStatus@std/os/exec, stdout: bytes, stderr: bytes),
+  Hung(timeout_ms: i64)
 }
+
+record TimedRun { outcome: RunOutcome, elapsed_ms: i64 }
 
 fn status_text(self: ExitStatus@std/os/exec) -> string {
   match self {
@@ -152,23 +291,77 @@ test status_text_names_exit_codes_and_signals {
     and Signaled@std/os/exec(signal: 11).status_text() == "signal 11"
 }
 
-fn describe_difference(good: CommandOutput@std/os/exec, bad: CommandOutput@std/os/exec) -> string {
-  let status_part = if good.status == bad.status { "" }
-    else { format("  status: {} -> {}\n", good.status.status_text(), bad.status.status_text()) };
-  let out_part = if good.stdout == bad.stdout { "" }
-    else { format("  stdout: {} bytes -> {} bytes\n", good.stdout.len(), bad.stdout.len()) };
-  let err_part = if good.stderr == bad.stderr { "" }
-    else { format("  stderr: {} bytes -> {} bytes\n", good.stderr.len(), bad.stderr.len()) };
-  format("{status_part}{out_part}{err_part}")
+fn outcome_status_text(self: RunOutcome) -> string {
+  match self {
+    Finished(status, _, _) => status.status_text(),
+    Hung(ms) => format("timed out after {ms} ms")
+  }
 }
-test describe_difference_lists_only_what_changed {
-  let ok_out = CommandOutput@std/os/exec(status: Exited@std/os/exec(code: 0), stdout: "hi", stderr: "");
-  let bad_out = CommandOutput@std/os/exec(status: Signaled@std/os/exec(signal: 11), stdout: "hi", stderr: "boom");
-  describe_difference(ok_out, bad_out) == "  status: exit 0 -> signal 11\n  stderr: 0 bytes -> 4 bytes\n"
+
+fn auto_timeout_ms(elapsed_ms: i64) -> i64 {
+  let scaled = elapsed_ms * timeout_multiplier;
+  if scaled > min_auto_timeout_ms { scaled } else { min_auto_timeout_ms }
+}
+test auto_timeout_ms_keeps_a_floor_and_scales_slow_programs {
+  auto_timeout_ms(20) == 5000 and auto_timeout_ms(1200) == 12000
+}
+
+fn clip_preview(text: string) -> string {
+  if text.len() <= preview_limit { text }
+  else { format("{}...", text.slice(0, preview_limit)) }
+}
+
+fn first_diff_lines_loop(a: List[string], b: List[string], line: i64) -> string {
+  match (a, b) {
+    (Nil(), Nil()) => "",
+    (Cons(x, _), Nil()) => format("line {line}: {} -> <eof>", clip_preview(x).show()),
+    (Nil(), Cons(y, _)) => format("line {line}: <eof> -> {}", clip_preview(y).show()),
+    (Cons(x, xt), Cons(y, yt)) =>
+      if x == y { first_diff_lines_loop(xt, yt, line + 1) }
+      else { format("line {line}: {} -> {}", clip_preview(x).show(), clip_preview(y).show()) }
+  }
+}
+
+fn stream_diff_line(label: string, good: bytes, bad: bytes) -> string {
+  if good == bad { "" }
+  else {
+    let fallback = format("{} bytes -> {} bytes", good.len(), bad.len());
+    let detail = match good.to_string() {
+      Err(_) => fallback,
+      Ok(gs) => match bad.to_string() {
+        Err(_) => fallback,
+        Ok(bs) => {
+          let diff = first_diff_lines_loop(gs.lines(), bs.lines(), 1);
+          if diff == "" { fallback } else { diff }
+        }
+      }
+    };
+    format("  {label}: {detail}\n")
+  }
+}
+
+fn describe_difference(good: RunOutcome, bad: RunOutcome) -> string {
+  match good {
+    Finished(gs, go, ge) => match bad {
+      Finished(bs, bo, be) => {
+        let status_part = if gs == bs { "" }
+          else { format("  status: {} -> {}\n", gs.status_text(), bs.status_text()) };
+        format("{status_part}{}{}", stream_diff_line("stdout", go, bo), stream_diff_line("stderr", ge, be))
+      },
+      Hung(_) => format("  status: {} -> {}\n", gs.status_text(), bad.outcome_status_text())
+    },
+    Hung(_) => format("  status: {} -> {}\n", good.outcome_status_text(), bad.outcome_status_text())
+  }
+}
+test describe_difference_shows_status_and_first_differing_line {
+  let ok_out = Finished(status: Exited@std/os/exec(code: 0), stdout: "a\nvec[0, 1, 2]\n", stderr: "");
+  let bad_out = Finished(status: Exited@std/os/exec(code: 0), stdout: "a\nvec[0, 1, 9]\n", stderr: "boom\n");
+  describe_difference(ok_out, bad_out)
+    == "  stdout: line 2: \"vec[0, 1, 2]\" -> \"vec[0, 1, 9]\"\n  stderr: line 1: <eof> -> \"boom\"\n"
 }
 
 fn run_ir_program(ir: IrProgram@compiler/ir/tree, package: Option[Package@compiler/binary/package],
-  icon: List[IconImage@compiler/binary/pe], arguments: List[string]) -> CommandOutput@std/os/exec using (io) {
+  icon: List[IconImage@compiler/binary/pe], arguments: List[string], timeout_ms: Option[i64]) -> TimedRun using (io) {
   let target = host_target@compiler/target();
   let exe = region {
     let image = ir.emit_program@compiler/link(target, false, false, false, None());
@@ -178,26 +371,75 @@ fn run_ir_program(ir: IrProgram@compiler/ir/tree, package: Option[Package@compil
     Ok(img) => img,
     Err(e) => panic("qdx ir bisect could not load the built program into memory: {e}")
   };
-  let result = image_command@std/os/exec(held, arguments).output();
+  let pid = own_id@std/os();
+  let out_path = format("/tmp/qdx-ir-bisect-{pid}.out");
+  let err_path = format("/tmp/qdx-ir-bisect-{pid}.err");
+  let base_cmd = image_command@std/os/exec(held, arguments);
+  let cmd = {
+    let mut c = base_cmd;
+    c.env_mode = InheritEnv@std/os/exec();
+    c.stdin = Null@std/os/exec();
+    c.stdout = File@std/os/exec(path: out_path);
+    c.stderr = File@std/os/exec(path: err_path);
+    c.timeout_ms = timeout_ms;
+    c
+  };
+  let start_ns = monotonic_nanoseconds@std/os/sys/clock();
+  let child = match cmd.spawn() {
+    Ok(ch) => ch,
+    Err(e) => {
+      held.close();
+      remove_tree@std/os(out_path);
+      remove_tree@std/os(err_path);
+      panic("qdx ir bisect could not run the built program: {e}")
+    }
+  };
+  let waited = child.wait_and_watch();
+  let elapsed_ms = (monotonic_nanoseconds@std/os/sys/clock() - start_ns) / 1000000;
+  let outcome = match waited {
+    Ok(Completed(status)) => {
+      let stdout = read_file@std/os(out_path).unwrap_or("");
+      let stderr = read_file@std/os(err_path).unwrap_or("");
+      Finished(status: status, stdout: stdout, stderr: stderr)
+    },
+    Ok(TimedOut()) => {
+      child.kill();
+      child.wait();
+      Hung(timeout_ms: timeout_ms.unwrap_or(0))
+    },
+    Ok(Interrupted()) => {
+      child.kill();
+      child.wait();
+      held.close();
+      remove_tree@std/os(out_path);
+      remove_tree@std/os(err_path);
+      panic("qdx ir bisect was interrupted")
+    },
+    Err(e) => {
+      held.close();
+      remove_tree@std/os(out_path);
+      remove_tree@std/os(err_path);
+      panic("qdx ir bisect could not wait for the built program: {e}")
+    }
+  };
   held.close();
-  match result {
-    Ok(out) => out,
-    Err(e) => panic("qdx ir bisect could not run the built program: {e}")
-  }
+  remove_tree@std/os(out_path);
+  remove_tree@std/os(err_path);
+  TimedRun(outcome: outcome, elapsed_ms: elapsed_ms)
 }
 
-record PassBisect { index: i64, runs: i64, bad: CommandOutput@std/os/exec }
+record PassBisect { index: i64, runs: i64, bad: RunOutcome }
 
-fn bisect_passes_loop(lo: i64, hi: i64, runs: i64, bad: CommandOutput@std/os/exec,
-  good: CommandOutput@std/os/exec, states: Vec[IrProgram@compiler/ir/tree],
+fn bisect_passes_loop(lo: i64, hi: i64, runs: i64, bad: RunOutcome,
+  good: RunOutcome, states: Vec[ActiveState],
   package: Option[Package@compiler/binary/package], icon: List[IconImage@compiler/binary/pe],
-  arguments: List[string]) -> PassBisect using (io) {
+  arguments: List[string], timeout_ms: Option[i64]) -> PassBisect using (io) {
   if hi - lo <= 1 { PassBisect(index: lo, runs: runs, bad: bad) }
   else {
     let mid = lo + (hi - lo) / 2;
-    let out = run_ir_program(states.at(mid), package, icon, arguments);
-    if out == good { bisect_passes_loop(mid, hi, runs + 1, bad, good, states, package, icon, arguments) }
-    else { bisect_passes_loop(lo, mid, runs + 1, out, good, states, package, icon, arguments) }
+    let out = run_ir_program(states.at(mid).program, package, icon, arguments, timeout_ms).outcome;
+    if out == good { bisect_passes_loop(mid, hi, runs + 1, bad, good, states, package, icon, arguments, timeout_ms) }
+    else { bisect_passes_loop(lo, mid, runs + 1, out, good, states, package, icon, arguments, timeout_ms) }
   }
 }
 
@@ -205,53 +447,102 @@ fn find_func(funcs: List[IrFunc@compiler/ir/tree], name: string) -> Option[IrFun
   funcs.first_where(|f| f.name == name)
 }
 
-fn bisect_command(program: string, arguments: List[string]) -> i64 using (io) {
+fn print_group_ir(names: List[string], pass_name: string,
+  before: List[IrFunc@compiler/ir/tree], after_by_name: Map[string, IrFunc@compiler/ir/tree]) -> () using (io) {
+  match names {
+    Nil() => (),
+    Cons(fn_name, tail) => {
+      match find_func(before, fn_name) {
+        Some(f) => print_part("== before {pass_name} {fn_name}\n{}", f.func_text()),
+        None() => 0
+      };
+      match after_by_name.value_of(fn_name) {
+        Some(f) => print_part("== after {pass_name} {fn_name}\n{}", f.func_text()),
+        None() => 0
+      };
+      print_group_ir(tail, pass_name, before, after_by_name);
+    }
+  }
+}
+
+fn group_label(group: List[string]) -> string {
+  if group.len() == 1 { group.join("") } else { format("[{}]", group.join(", ")) }
+}
+
+fn bisect_command(program: string, test_name: Option[string], timeout: Option[i64], arguments: List[string]) -> i64 using (io) {
   with bundled_root@compiler/workspace = checkout_root() {
-    let stage = check_and_hash@compiler/check(program.trim_program@compiler/workspace(), "main",
-      host_target@compiler/target().os());
+    let trimmed = program.trim_program@compiler/workspace();
+    let target_os = host_target@compiler/target().os();
+    let stage = match test_name {
+      None() => check_and_hash@compiler/check(trimmed, "main", target_os),
+      Some(wanted) => check_and_hash_for_test@compiler/check(trimmed, "run_tests@std/test", wanted, target_os)
+    };
+    let run_args = match test_name {
+      None() => arguments,
+      Some(wanted) => Cons(head: wanted, tail: arguments)
+    };
     let lowered = region { stage.checked.lower@compiler/ir/lower(stage.hashes) };
     let steps = passes@compiler/ir();
-    let names = pass_names_vec(steps, empty_vec());
-    let states = collect_states(lowered, steps);
+    let total_passes = steps.len();
+    let states = collect_active_states(lowered, steps);
     let last = states.len() - 1;
     let package = stage.checked.package;
     let icon = stage.checked.icon;
-    let good = run_ir_program(states.at(0), package, icon, arguments);
-    let final = run_ir_program(states.at(last), package, icon, arguments);
+    let first_run = run_ir_program(states.at(0).program, package, icon, run_args, timeout);
+    let good = first_run.outcome;
+    let effective_timeout = match timeout {
+      Some(ms) => Some(value: ms),
+      None() => Some(value: auto_timeout_ms(first_run.elapsed_ms))
+    };
+    let final = run_ir_program(states.at(last).program, package, icon, run_args, effective_timeout).outcome;
     if good == final {
-      print("no difference between lowered and optimised ({})", good.status.status_text());
+      print("no difference between lowered and optimised ({})", good.outcome_status_text());
       0
     } else {
-      let found_pass = bisect_passes_loop(0, last, 2, final, good, states, package, icon, arguments);
-      let culprit_pass = found_pass.index;
-      let before = states.at(culprit_pass);
-      let after = states.at(culprit_pass + 1);
-      let pass_name = names.at(culprit_pass);
-      print("first failing pass: {pass_name} (pass {} of {last}, found in {} runs)", culprit_pass + 1, found_pass.runs);
+      let found_pass = bisect_passes_loop(0, last, 2, final, good, states, package, icon, run_args, effective_timeout);
+      let before_state = states.at(found_pass.index);
+      let after_state = states.at(found_pass.index + 1);
+      let before = before_state.program;
+      let after = after_state.program;
+      let pass_name = after_state.pass_name;
+      print("first failing pass: {pass_name} (pass {} of {total_passes}, {last} active, found in {} runs)",
+        after_state.pass_number, found_pass.runs);
       print_part("{}", describe_difference(good, found_pass.bad));
       let changes = function_changes(before.program_funcs(), after.program_funcs());
-      if changes.signature_changed {
-        print("function bisect skipped: {pass_name} changed function signatures ({} changed functions)", changes.changed.len());
-      } else if changes.changed.len() == 0 {
+      let groups = build_groups(before.program_funcs(), after.program_funcs(), changes);
+      if groups.len() == 0 {
         print("no existing function body changed in {pass_name} (check added functions or stored data)");
       } else {
-        let found_fn = bisect_index(0, changes.changed.len(), |count| {
-          let mixed = mix_program(before, after, changes, take_prefix(changes.changed, count));
-          run_ir_program(mixed, package, icon, arguments) == good
+        let found_group = bisect_index(0, groups.len(), |count| {
+          let mixed = mix_program(before, after, changes, take_group_prefix(groups, count, []));
+          run_ir_program(mixed, package, icon, run_args, effective_timeout).outcome == good
         });
-        let fn_name = changes.changed.at(found_fn.index);
-        let solo_mixed = mix_program(before, after, changes, empty_map().with_entry(fn_name, true));
-        let solo_fails = run_ir_program(solo_mixed, package, icon, arguments) != good;
-        let kind = if solo_fails { "reproduces on its own" } else { "interacts with earlier functions in the pass" };
-        print("first failing function: {fn_name} ({} changed, found in {} runs, {kind})",
-          changes.changed.len(), found_fn.runs + 1);
-        match find_func(before.program_funcs(), fn_name) {
-          Some(f) => print_part("== before {pass_name} {fn_name}\n{}", f.func_text()),
-          None() => 0
-        };
-        match changes.after_by_name.value_of(fn_name) {
-          Some(f) => print_part("== after {pass_name} {fn_name}\n{}", f.func_text()),
-          None() => 0
+        let culprit = groups.at(found_group.index);
+        let solo_mixed = mix_program(before, after, changes, add_group(culprit, empty_map()));
+        let solo_fails = run_ir_program(solo_mixed, package, icon, run_args, effective_timeout).outcome != good;
+        if solo_fails {
+          print("first failing {}: {} ({} groups, found in {} runs, reproduces on its own)",
+            if culprit.len() == 1 { "function" } else { "group" },
+            group_label(culprit), groups.len(), found_group.runs + 1);
+          print_group_ir(culprit, pass_name, before.program_funcs(), changes.after_by_name);
+        } else if found_group.index > 0 {
+          let partner_found = bisect_index(0, found_group.index, |count| {
+            let mixed = mix_program(before, after, changes, take_group_prefix(groups, count, culprit));
+            run_ir_program(mixed, package, icon, run_args, effective_timeout).outcome == good
+          });
+          let partner = groups.at(partner_found.index);
+          let pair_mixed = mix_program(before, after, changes, add_group(partner, add_group(culprit, empty_map())));
+          let pair_fails = run_ir_program(pair_mixed, package, icon, run_args, effective_timeout).outcome != good;
+          let detail = if pair_fails { "pair reproduces on its own" } else { "interacts with earlier functions too" };
+          print("first failing interaction: {} + {} ({} groups, found in {} runs, {detail})",
+            group_label(partner), group_label(culprit), groups.len(), found_group.runs + partner_found.runs + 2);
+          print_group_ir(partner, pass_name, before.program_funcs(), changes.after_by_name);
+          print_group_ir(culprit, pass_name, before.program_funcs(), changes.after_by_name);
+        } else {
+          print("first failing {}: {} ({} groups, found in {} runs)",
+            if culprit.len() == 1 { "function" } else { "group" },
+            group_label(culprit), groups.len(), found_group.runs + 1);
+          print_group_ir(culprit, pass_name, before.program_funcs(), changes.after_by_name);
         };
       };
       1
