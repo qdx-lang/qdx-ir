@@ -38,24 +38,23 @@ fn parse_counts_pair(first: string, second: string) -> Option[InstructionCounts]
   }
 }
 
-fn parse_counts_lines(lines: List[string], last: Option[InstructionCounts]) -> Option[InstructionCounts] {
-  match lines {
-    Nil() => last,
-    Cons(first, Cons(second, rest)) => {
-      let next = match parse_counts_pair(first, second) {
-        Some(c) => Some(value: c),
-        None() => last
+fn parse_counts_lines(lines: Vec[string]) -> Option[InstructionCounts] {
+  let mut last: Option[InstructionCounts] = None();
+  if lines.len() >= 2 {
+    for i in 0..(lines.len() - 1) {
+      match parse_counts_pair(lines.at(i), lines.at(i + 1)) {
+        Some(c) => { last = Some(value: c); },
+        None() => ()
       };
-      parse_counts_lines(Cons(head: second, tail: rest), next)
-    },
-    Cons(_, Nil()) => last
+    }
   }
+  last
 }
 
 fn parse_instruction_counts(stderr: bytes) -> Option[InstructionCounts] {
   match stderr.to_string() {
     Err(_) => None(),
-    Ok(text) => parse_counts_lines(text.lines(), None())
+    Ok(text) => parse_counts_lines(text.lines())
   }
 }
 test parse_instruction_counts_reads_the_final_counter_block {

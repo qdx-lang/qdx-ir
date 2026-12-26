@@ -326,15 +326,24 @@ fn clip_preview(text: string) -> string {
   else { format("{}...", text.slice(0, preview_limit)) }
 }
 
-fn first_diff_lines_loop(a: List[string], b: List[string], line: i64) -> string {
-  match (a, b) {
-    (Nil(), Nil()) => "",
-    (Cons(x, _), Nil()) => format("line {line}: {} -> <eof>", clip_preview(x).show()),
-    (Nil(), Cons(y, _)) => format("line {line}: <eof> -> {}", clip_preview(y).show()),
-    (Cons(x, xt), Cons(y, yt)) =>
-      if x == y { first_diff_lines_loop(xt, yt, line + 1) }
-      else { format("line {line}: {} -> {}", clip_preview(x).show(), clip_preview(y).show()) }
+fn first_diff_lines(a: Vec[string], b: Vec[string]) -> string {
+  let both = a.len().min(b.len());
+  let mut diff = "";
+  for i in 0..both {
+    if a.at(i) != b.at(i) {
+      let line = i + 1;
+      diff = format("line {line}: {} -> {}", clip_preview(a.at(i)).show(), clip_preview(b.at(i)).show());
+      break;
+    }
   }
+  if diff != "" { diff }
+  else if a.len() > both {
+    let line = both + 1;
+    format("line {line}: {} -> <eof>", clip_preview(a.at(both)).show())
+  } else if b.len() > both {
+    let line = both + 1;
+    format("line {line}: <eof> -> {}", clip_preview(b.at(both)).show())
+  } else { "" }
 }
 
 fn stream_diff_line(label: string, good: bytes, bad: bytes) -> string {
@@ -346,7 +355,7 @@ fn stream_diff_line(label: string, good: bytes, bad: bytes) -> string {
       Ok(gs) => match bad.to_string() {
         Err(_) => fallback,
         Ok(bs) => {
-          let diff = first_diff_lines_loop(gs.lines(), bs.lines(), 1);
+          let diff = first_diff_lines(gs.lines(), bs.lines());
           if diff == "" { fallback } else { diff }
         }
       }
