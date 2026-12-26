@@ -15,7 +15,7 @@ fn has_matching(self: IrProgram@compiler/ir/tree, wanted: string) -> bool {
 }
 
 fn matching_funcs(self: IrProgram@compiler/ir/tree, wanted: string) -> List[IrFunc@compiler/ir/tree] {
-  self.program_funcs().filter(|f| f.name.is_named(wanted))
+  self.program_funcs().filter(|f| f.name.is_named(wanted)).to_list()
 }
 
 fn change_text(self: IrFunc@compiler/ir/tree, stage: string, before: Map[string, IrFunc@compiler/ir/tree]) -> string {
@@ -34,13 +34,13 @@ fn report(stage: string, now: List[IrFunc@compiler/ir/tree], before: List[IrFunc
       .map(|b| format("== {stage} {} is gone\n", b.name)).join("")
 }
 test report_shows_changed_functions_and_names_unchanged_and_gone_ones {
-  let body_a = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
-  let body_b = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b"))));
-  let body_b2 = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b2"))));
-  let f = IrFunc@compiler/ir/tree(name: "f", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
-  let g = IrFunc@compiler/ir/tree(name: "g", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
-  let g2 = IrFunc@compiler/ir/tree(name: "g", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b2);
-  let h = IrFunc@compiler/ir/tree(name: "h", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let body_a = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let body_b = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("b"))));
+  let body_b2 = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("b2"))));
+  let f = IrFunc@compiler/ir/tree(name: "f", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_a);
+  let g = IrFunc@compiler/ir/tree(name: "g", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_b);
+  let g2 = IrFunc@compiler/ir/tree(name: "g", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_b2);
+  let h = IrFunc@compiler/ir/tree(name: "h", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_a);
   report("inline", [f, g2], [f, g, h]) == "== inline f unchanged\n== inline g\ng() {\n  b2\n}\n== inline h is gone\n"
 }
 

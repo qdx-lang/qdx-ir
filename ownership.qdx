@@ -84,11 +84,8 @@ fn tracing_of(self: IrProgram@compiler/ir/tree, report: Ownership@compiler/ir/un
   }
 }
 
-fn flag_at(self: List[bool], index: i64) -> bool {
-  match self {
-    Nil() => false,
-    Cons(head, tail) => if index == 0 { head } else { tail.flag_at(index - 1) }
-  }
+fn flag_at(self: Vec[bool], index: i64) -> bool {
+  if index >= 0 and index < self.len() { self.at(index) } else { false }
 }
 
 fn inner_at(self: List[FieldOwner@compiler/ir/unique], index: i64) -> Option[FieldOwner@compiler/ir/unique] {
@@ -115,8 +112,8 @@ fn owns_path(self: FieldOwner@compiler/ir/unique, slots: List[i64]) -> bool {
   }
 }
 test owns_path_reads_flat_and_nested_field_owners {
-  let inner = FoSlots@compiler/ir/unique(flags: [false, true], inner: []);
-  let outer = FoSlots@compiler/ir/unique(flags: [true, false], inner: [inner]);
+  let inner = FoSlots@compiler/ir/unique(flags: [false, true].to_vec(), inner: []);
+  let outer = FoSlots@compiler/ir/unique(flags: [true, false].to_vec(), inner: [inner]);
   FoAll@compiler/ir/unique(excluded: [1]).owns_path([0])
     and not FoAll@compiler/ir/unique(excluded: [1]).owns_path([1])
     and outer.owns_path([0])
@@ -164,13 +161,6 @@ fn shared_text(self: SharedUse@compiler/ir/unique) -> string {
   }
 }
 
-fn index_in(self: List[string], name: string, at: i64) -> i64 {
-  match self {
-    Nil() => -1,
-    Cons(head, tail) => if head == name { at } else { tail.index_in(name, at + 1) }
-  }
-}
-
 trait Bindings {
   fn bindings(self, name: string, so_far: List[Binding]) -> List[Binding] {
     $(fold_holding[Step@compiler/ir/tree](code { self }, code { so_far },
@@ -186,14 +176,16 @@ impl Bindings for ValueKind@compiler/ir/tree {}
 
 impl[T: Bindings] Bindings for List[T] {}
 
+impl[T: Bindings] Bindings for Vec[T] {}
+
 impl Bindings for Step@compiler/ir/tree {
   fn bindings(self: Step@compiler/ir/tree, name: string, so_far: List[Binding]) -> List[Binding] {
     match self {
       StLet(bound, _, value) =>
         value.bindings(name, if bound == name { Cons(head: OfValue(value: value, slot: None()), tail: so_far) } else { so_far }),
-      StFields(names, _, value) => {
-        let slot = names.index_in(name, 0);
-        value.bindings(name, if slot >= 0 { Cons(head: OfValue(value: value, slot: Some(value: slot)), tail: so_far) } else { so_far })
+      StFields(names, _, value) => match names.index_of(name) {
+        Some(slot) => value.bindings(name, Cons(head: OfValue(value: value, slot: Some(value: slot)), tail: so_far)),
+        None() => value.bindings(name, so_far)
       },
       StRun(value) => value.bindings(name, so_far)
     }
@@ -202,7 +194,7 @@ impl Bindings for Step@compiler/ir/tree {
 
 impl Bindings for IrArm@compiler/ir/tree {
   fn bindings(self: IrArm@compiler/ir/tree, name: string, so_far: List[Binding]) -> List[Binding] {
-    self.body.bindings(name, if self.bound_names().contains(name) { Cons(head: OfCase(), tail: so_far) } else { so_far })
+    self.body.bindings(name, if self.bound_names().any(|n| n == name) { Cons(head: OfCase(), tail: so_far) } else { so_far })
   }
 }
 
@@ -255,13 +247,9 @@ fn trace_atom(self: Tracing, out: &mut Traced, func: string, a: Atom@compiler/ir
   }
 }
 
-fn trace_arms(self: Tracing, out: &mut Traced, func: string, arms: List[IrArm@compiler/ir/tree], slots: List[i64], depth: i64) -> () {
-  match arms {
-    Nil() => (),
-    Cons(arm, tail) => {
-      self.trace_value(&mut out, func, arm.body.result, slots, depth);
-      self.trace_arms(&mut out, func, tail, slots, depth);
-    }
+fn trace_arms(self: Tracing, out: &mut Traced, func: string, arms: Vec[IrArm@compiler/ir/tree], slots: List[i64], depth: i64) -> () {
+  for arm in arms {
+    self.trace_value(&mut out, func, arm.body.result, slots, depth);
   }
 }
 
@@ -411,8 +399,10 @@ fn trace_origin(self: Tracing, out: &mut Traced, w: Wanted, depth: i64) -> () {
   match self.funcs.value_of(w.func) {
     None() => (),
     Some(f) => {
-      let index = f.params.index_in(w.name, 0);
-      if index >= 0 { self.trace_callers(&mut out, w, index, depth); }
+      match f.params.index_of(w.name) {
+        Some(index) => self.trace_callers(&mut out, w, index, depth),
+        None() => ()
+      };
       self.trace_bindings(&mut out, f.body.bindings(w.name, []), w, depth);
     }
   }
@@ -445,16 +435,12 @@ fn trace_updates(self: Tracing, out: &mut Traced, notes: List[OwnerNote@compiler
   }
 }
 
-fn trace_funcs(self: Tracing, out: &mut Traced, funcs: List[IrFunc@compiler/ir/tree]) -> () {
-  match funcs {
-    Nil() => (),
-    Cons(f, tail) => {
-      let updates = self.updates.notes_at(f.name);
-      let suffix = if updates.len() == 0 { " updates no Vec" } else { "" };
-      out.add_line(0, format("== {}{suffix}", f.name));
-      self.trace_updates(&mut out, updates);
-      self.trace_funcs(&mut out, tail);
-    }
+fn trace_funcs(self: Tracing, out: &mut Traced, funcs: Vec[IrFunc@compiler/ir/tree]) -> () {
+  for f in funcs {
+    let updates = self.updates.notes_at(f.name);
+    let suffix = if updates.len() == 0 { " updates no Vec" } else { "" };
+    out.add_line(0, format("== {}{suffix}", f.name));
+    self.trace_updates(&mut out, updates);
   }
 }
 

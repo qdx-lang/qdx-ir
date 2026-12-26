@@ -33,11 +33,11 @@ fn same_signature(a: IrFunc@compiler/ir/tree, b: IrFunc@compiler/ir/tree) -> boo
     and a.ret_places == b.ret_places
 }
 test same_signature_checks_param_count_vector_flags_and_return_places {
-  let body = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
-  let f = IrFunc@compiler/ir/tree(name: "f", params: ["a"], param_ymm: [false], ret_ymm: false, ret_places: [], body: body);
-  let renamed = IrFunc@compiler/ir/tree(name: "f", params: ["x"], param_ymm: [false], ret_ymm: false, ret_places: [], body: body);
-  let extra_param = IrFunc@compiler/ir/tree(name: "f", params: ["a", "b"], param_ymm: [false, false], ret_ymm: false, ret_places: [], body: body);
-  let vector_ret = IrFunc@compiler/ir/tree(name: "f", params: ["a"], param_ymm: [false], ret_ymm: true, ret_places: [], body: body);
+  let body = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let f = IrFunc@compiler/ir/tree(name: "f", params: ["a"].to_vec(), param_ymm: [false].to_vec(), ret_ymm: false, ret_places: empty_vec(), body: body);
+  let renamed = IrFunc@compiler/ir/tree(name: "f", params: ["x"].to_vec(), param_ymm: [false].to_vec(), ret_ymm: false, ret_places: empty_vec(), body: body);
+  let extra_param = IrFunc@compiler/ir/tree(name: "f", params: ["a", "b"].to_vec(), param_ymm: [false, false].to_vec(), ret_ymm: false, ret_places: empty_vec(), body: body);
+  let vector_ret = IrFunc@compiler/ir/tree(name: "f", params: ["a"].to_vec(), param_ymm: [false].to_vec(), ret_ymm: true, ret_places: empty_vec(), body: body);
   same_signature(f, renamed) and not same_signature(f, extra_param) and not same_signature(f, vector_ret)
 }
 
@@ -95,13 +95,13 @@ fn function_changes(before: List[IrFunc@compiler/ir/tree], after: List[IrFunc@co
   scan_changes(before, after_by_name, empty_map(), empty_vec(), empty_map(), empty_map(), 0, after)
 }
 test function_changes_lists_only_modified_functions_and_flags_signature_changes {
-  let body_a = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
-  let body_b = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b"))));
-  let same_f = IrFunc@compiler/ir/tree(name: "same", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
-  let mod_before = IrFunc@compiler/ir/tree(name: "mod", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
-  let mod_after = IrFunc@compiler/ir/tree(name: "mod", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
-  let sig_after = IrFunc@compiler/ir/tree(name: "mod", params: ["x"], param_ymm: [false], ret_ymm: false, ret_places: [], body: body_b);
-  let added = IrFunc@compiler/ir/tree(name: "added", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
+  let body_a = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let body_b = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("b"))));
+  let same_f = IrFunc@compiler/ir/tree(name: "same", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_a);
+  let mod_before = IrFunc@compiler/ir/tree(name: "mod", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_a);
+  let mod_after = IrFunc@compiler/ir/tree(name: "mod", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_b);
+  let sig_after = IrFunc@compiler/ir/tree(name: "mod", params: ["x"].to_vec(), param_ymm: [false].to_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_b);
+  let added = IrFunc@compiler/ir/tree(name: "added", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_a);
   let plain = function_changes([same_f, mod_before], [same_f, mod_after, added]);
   let with_sig = function_changes([same_f, mod_before], [same_f, sig_after]);
   plain.changed.to_list() == ["mod"] and plain.added == [added] and plain.sig_changed_count == 0
@@ -182,16 +182,16 @@ fn build_groups(before: List[IrFunc@compiler/ir/tree], after: List[IrFunc@compil
   }
 }
 test build_groups_merges_signature_changed_callee_with_its_callers {
-  let body_a = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
-  let body_b = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b"))));
-  let call_callee = Term@compiler/ir/tree(steps: [],
-    result: val(VCall@compiler/ir/tree(name: "callee", type_args: [], args: [])));
-  let callee_before = IrFunc@compiler/ir/tree(name: "callee", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
-  let callee_after = IrFunc@compiler/ir/tree(name: "callee", params: ["x"], param_ymm: [false], ret_ymm: false, ret_places: [], body: body_b);
-  let caller_before = IrFunc@compiler/ir/tree(name: "caller", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: call_callee);
-  let caller_after = IrFunc@compiler/ir/tree(name: "caller", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
-  let other_before = IrFunc@compiler/ir/tree(name: "other", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
-  let other_after = IrFunc@compiler/ir/tree(name: "other", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
+  let body_a = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let body_b = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("b"))));
+  let call_callee = Term@compiler/ir/tree(steps: empty_vec(),
+    result: val(VCall@compiler/ir/tree(name: "callee", type_args: [], args: empty_vec())));
+  let callee_before = IrFunc@compiler/ir/tree(name: "callee", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_a);
+  let callee_after = IrFunc@compiler/ir/tree(name: "callee", params: ["x"].to_vec(), param_ymm: [false].to_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_b);
+  let caller_before = IrFunc@compiler/ir/tree(name: "caller", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: call_callee);
+  let caller_after = IrFunc@compiler/ir/tree(name: "caller", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_b);
+  let other_before = IrFunc@compiler/ir/tree(name: "other", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_a);
+  let other_after = IrFunc@compiler/ir/tree(name: "other", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_b);
   let before = [callee_before, caller_before, other_before];
   let after = [callee_after, caller_after, other_after];
   let changes = function_changes(before, after);
@@ -223,12 +223,12 @@ fn mix_funcs(before: List[IrFunc@compiler/ir/tree], changes: FunctionChanges,
   merged ++ changes.added
 }
 test mix_funcs_replaces_selected_functions_and_keeps_removed_and_added_helpers {
-  let body_a = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("a"))));
-  let body_b = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("b"))));
-  let f1 = IrFunc@compiler/ir/tree(name: "f", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
-  let f2 = IrFunc@compiler/ir/tree(name: "f", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
-  let gone = IrFunc@compiler/ir/tree(name: "gone", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_a);
-  let added = IrFunc@compiler/ir/tree(name: "added", params: [], param_ymm: [], ret_ymm: false, ret_places: [], body: body_b);
+  let body_a = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("a"))));
+  let body_b = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("b"))));
+  let f1 = IrFunc@compiler/ir/tree(name: "f", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_a);
+  let f2 = IrFunc@compiler/ir/tree(name: "f", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_b);
+  let gone = IrFunc@compiler/ir/tree(name: "gone", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_a);
+  let added = IrFunc@compiler/ir/tree(name: "added", params: empty_vec(), param_ymm: empty_vec(), ret_ymm: false, ret_places: empty_vec(), body: body_b);
   let changes = function_changes([f1, gone], [f2, added]);
   let none_taken = mix_funcs([f1, gone], changes, empty_map());
   let f_taken = mix_funcs([f1, gone], changes, empty_map().with_entry("f", true));
@@ -237,7 +237,7 @@ test mix_funcs_replaces_selected_functions_and_keeps_removed_and_added_helpers {
 
 fn mix_program(before: IrProgram@compiler/ir/tree, after: IrProgram@compiler/ir/tree,
   changes: FunctionChanges, take: Map[string, bool]) -> IrProgram@compiler/ir/tree {
-  let funcs = mix_funcs(before.program_funcs(), changes, take);
+  let funcs = mix_funcs(before.program_funcs().to_list(), changes, take).to_vec();
   before.with_program_stored(funcs, after.program_stored(), after.program_statics())
 }
 
@@ -571,8 +571,10 @@ fn bisect_command(program: string, test_name: Option[string], timeout: Option[i6
       print("first failing pass: {pass_name} (pass {} of {total_passes}, {last} active, found in {} runs)",
         after_state.pass_number, found_pass.runs);
       print_part("{}", describe_difference(good, found_pass.bad, check_file));
-      let changes = function_changes(before.program_funcs(), after.program_funcs());
-      let groups = build_groups(before.program_funcs(), after.program_funcs(), changes);
+      let before_funcs = before.program_funcs().to_list();
+      let after_funcs = after.program_funcs().to_list();
+      let changes = function_changes(before_funcs, after_funcs);
+      let groups = build_groups(before_funcs, after_funcs, changes);
       if groups.len() == 0 {
         print("no existing function body changed in {pass_name} (check added functions or stored data)");
       } else {
@@ -587,7 +589,7 @@ fn bisect_command(program: string, test_name: Option[string], timeout: Option[i6
           print("first failing {}: {} ({} groups, found in {} runs, reproduces on its own)",
             if culprit.len() == 1 { "function" } else { "group" },
             group_label(culprit), groups.len(), found_group.runs + 1);
-          print_group_ir(culprit, pass_name, before.program_funcs(), changes.after_by_name);
+          print_group_ir(culprit, pass_name, before_funcs, changes.after_by_name);
         } else if found_group.index > 0 {
           let partner_found = bisect_index(0, found_group.index, |count| {
             let mixed = mix_program(before, after, changes, take_group_prefix(groups, count, culprit));
@@ -599,13 +601,13 @@ fn bisect_command(program: string, test_name: Option[string], timeout: Option[i6
           let detail = if pair_fails { "pair reproduces on its own" } else { "interacts with earlier functions too" };
           print("first failing interaction: {} + {} ({} groups, found in {} runs, {detail})",
             group_label(partner), group_label(culprit), groups.len(), found_group.runs + partner_found.runs + 2);
-          print_group_ir(partner, pass_name, before.program_funcs(), changes.after_by_name);
-          print_group_ir(culprit, pass_name, before.program_funcs(), changes.after_by_name);
+          print_group_ir(partner, pass_name, before_funcs, changes.after_by_name);
+          print_group_ir(culprit, pass_name, before_funcs, changes.after_by_name);
         } else {
           print("first failing {}: {} ({} groups, found in {} runs)",
             if culprit.len() == 1 { "function" } else { "group" },
             group_label(culprit), groups.len(), found_group.runs + 1);
-          print_group_ir(culprit, pass_name, before.program_funcs(), changes.after_by_name);
+          print_group_ir(culprit, pass_name, before_funcs, changes.after_by_name);
         };
       };
       1

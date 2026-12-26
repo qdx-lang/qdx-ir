@@ -82,7 +82,7 @@ fn atom_text(self: Atom@compiler/ir/tree) -> string {
   }
 }
 
-fn atoms_text(self: List[Atom@compiler/ir/tree]) -> string { self.map(|a| a.atom_text()).join(", ") }
+fn atoms_text(self: Vec[Atom@compiler/ir/tree]) -> string { self.map(|a| a.atom_text()).join(", ") }
 
 fn block_text(self: Term@compiler/ir/tree, indent: string) -> string {
   format("{{\n{}{indent}}}", self.term_text(format("{indent}{indent_step}")))
@@ -97,7 +97,7 @@ fn arm_text(self: IrArm@compiler/ir/tree, indent: string) -> string {
   format("{inner}{} => {}\n", self.cases.map(|c| c.case_text()).join(" | "), self.body.block_text(inner))
 }
 
-fn placed_text(self: List[PlacedAtom@compiler/ir/tree]) -> string {
+fn placed_text(self: Vec[PlacedAtom@compiler/ir/tree]) -> string {
   self.map(|p| format("{}: {}", p.slot, p.value.atom_text())).join(", ")
 }
 
@@ -154,9 +154,9 @@ test func_text_puts_each_step_on_a_line_and_indents_nested_blocks {
   let one = Atom@compiler/ir/tree(at: here(), kind: AInt@compiler/ir/tree(value: 1));
   let sum = val(VBinary@compiler/ir/tree(op: ArithAdd@compiler/check/checked(), kind: IkI64@compiler/source(),
     left: var("x"), right: one));
-  let inner = Term@compiler/ir/tree(steps: [], result: val(VAtom@compiler/ir/tree(a: var("y"))));
-  let body = Term@compiler/ir/tree(steps: [StLet@compiler/ir/tree(name: "y", made: false, value: sum)],
+  let inner = Term@compiler/ir/tree(steps: empty_vec(), result: val(VAtom@compiler/ir/tree(a: var("y"))));
+  let body = Term@compiler/ir/tree(steps: [StLet@compiler/ir/tree(name: "y", made: false, value: sum)].to_vec(),
     result: val(VIf@compiler/ir/tree(cond: var("c"), then_term: inner, else_term: inner)));
-  IrFunc@compiler/ir/tree(name: "f", params: ["x", "c"], param_ymm: [false, false], ret_ymm: false, ret_places: [], body: body).func_text()
+  IrFunc@compiler/ir/tree(name: "f", params: ["x", "c"].to_vec(), param_ymm: [false, false].to_vec(), ret_ymm: false, ret_places: empty_vec(), body: body).func_text()
     == "f(x, c) {\n  let y = x add 1\n  if c {\n    y\n  } else {\n    y\n  }\n}\n"
 }
